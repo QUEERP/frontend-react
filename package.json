@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "assistant:lint": "eslint -c eslint.assistant.config.mjs src/components/assistant src/mocks \"src/pages/dashboard/[businessId]/assistant\" src/router.assistant.test.tsx",
+    "assistant:format": "prettier --write \"src/components/assistant/**/*.{ts,tsx}\" \"src/mocks/**/*.{ts,tsx}\" \"src/pages/dashboard/[businessId]/assistant/**/*.{ts,tsx}\" src/router.assistant.test.tsx",
+    "assistant:format:check": "prettier --check \"src/components/assistant/**/*.{ts,tsx}\" \"src/mocks/**/*.{ts,tsx}\" \"src/pages/dashboard/[businessId]/assistant/**/*.{ts,tsx}\" src/router.assistant.test.tsx",
+    "assistant:test": "vitest run --config vitest.assistant.config.ts"
   },
   "dependencies": {
     "@emotion/is-prop-valid": "latest",
@@ -71,15 +75,34 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/postcss": "^4.3.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "jsdom": "^29.1.1",
+    "msw": "^3.0.8",
     "oxlint": "^1.71.0",
+    "prettier": "^3.10.1",
     "tailwindcss": "^4.3.3",
     "ts-morph": "^28.0.0",
     "typescript": "~6.0.2",
-    "vite": "^8.1.1"
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.1.1",
+    "vitest": "^5.1.2"
+  },
+  "msw": {
+    "workerDirectory": [
+      "public"
+    ]
   }
 }
