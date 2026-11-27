@@ -224,6 +224,13 @@ export const ALLOCATABLE_MODULES = [
     category: 'Legal',
     badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 border-orange-200 dark:border-orange-800',
   },
+  {
+    id: 'ai_assistant',
+    name: 'AI Assistant',
+    description: 'Read-only conversational assistant for Procurement, Inventory, Sales & HR (strictly opt-in)',
+    category: 'AI',
+    badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 border-violet-200 dark:border-violet-800',
+  },
 ];
 
 interface PlatformUser {
@@ -595,7 +602,11 @@ export default function AdminDashboardPage() {
     if (biz.allocatedModules && biz.allocatedModules.length > 0) {
       setSelectedAllocatedModules([...biz.allocatedModules]);
     } else {
-      setSelectedAllocatedModules(ALLOCATABLE_MODULES.map(m => m.id));
+      // Existing businesses with [] have standard ERP modules enabled by default;
+      // strictly opt-in modules like 'ai_assistant' must never be auto-selected.
+      setSelectedAllocatedModules(
+        ALLOCATABLE_MODULES.filter((m) => m.id !== 'ai_assistant').map((m) => m.id)
+      );
     }
     setAllocateModalOpen(true);
   };
@@ -2078,7 +2089,7 @@ export default function AdminDashboardPage() {
                                 {b.allocatedModules && b.allocatedModules.length > 0 ? (
                                   <div className="flex flex-col gap-1 items-start">
                                     <Badge variant="outline" className="text-[10px] py-0.5 px-2 font-semibold bg-purple-50/80 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
-                                      {b.allocatedModules.length === ALLOCATABLE_MODULES.length ? 'All 9 Modules' : `${b.allocatedModules.length} Modules`}
+                                      {b.allocatedModules.length === ALLOCATABLE_MODULES.length ? `All ${ALLOCATABLE_MODULES.length} Modules` : `${b.allocatedModules.length} Modules`}
                                     </Badge>
                                     <div className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={b.allocatedModules.map(m => ALLOCATABLE_MODULES.find(am => am.id === m)?.name || m).join(', ')}>
                                       {b.allocatedModules.map(m => ALLOCATABLE_MODULES.find(am => am.id === m)?.name || m).join(', ')}
