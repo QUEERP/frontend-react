@@ -166,8 +166,7 @@ export function AssistantShell({ businessId }: AssistantShellProps) {
         });
         return;
       }
-      const message =
-        err instanceof Error ? err.message : 'Unable to switch business';
+      const message = err instanceof Error ? err.message : 'Unable to switch business';
       setAuth({
         ...auth,
         switchingBusiness: false,
@@ -187,7 +186,9 @@ export function AssistantShell({ businessId }: AssistantShellProps) {
   }
 
   const displayedBusinessId =
-    switchedBusinessId ?? businessId ?? (auth.status === 'authenticated' ? auth.me.business.id : undefined);
+    switchedBusinessId ??
+    businessId ??
+    (auth.status === 'authenticated' ? auth.me.business.id : undefined);
 
   return (
     <div className="flex min-h-[calc(100vh-4rem)] flex-col rounded-xl border border-border bg-card shadow-xs">
@@ -308,14 +309,18 @@ export function AssistantShell({ businessId }: AssistantShellProps) {
               <div className="m-auto max-w-md space-y-4 text-center">
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">
-                    {!auth.me.business.subscription.isActive
-                      ? 'Subscription expired or inactive'
-                      : 'AI Assistant is not enabled for this business'}
+                    {!auth.me.business.isActive
+                      ? 'This business is inactive'
+                      : !auth.me.business.subscription.isActive
+                        ? 'Subscription expired or inactive'
+                        : 'AI Assistant is not enabled for this business'}
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {!auth.me.business.subscription.isActive
-                      ? `Business "${auth.me.business.name}" does not have an active subscription. Pick another business below or renew your subscription.`
-                      : `Business "${auth.me.business.name}" does not have AI Assistant allocated. Pick another business below or contact your Subscription Admin.`}
+                    {!auth.me.business.isActive
+                      ? `Business "${auth.me.business.name}" is currently inactive. Pick another business below or contact your administrator.`
+                      : !auth.me.business.subscription.isActive
+                        ? `Business "${auth.me.business.name}" does not have an active subscription. Pick another business below or renew your subscription.`
+                        : `Business "${auth.me.business.name}" does not have AI Assistant allocated. Pick another business below or contact your Subscription Admin.`}
                   </p>
                 </div>
                 {auth.businesses.length > 1 && (

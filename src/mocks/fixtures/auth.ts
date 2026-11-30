@@ -82,4 +82,3 @@ export const assistantMeFixture: AssistantMeResponse = {
   },
   allowedModules: ['sales', 'procurement', 'inventory', 'ai_assistant'],
 };
-

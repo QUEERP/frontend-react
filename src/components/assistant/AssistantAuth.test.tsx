@@ -24,7 +24,9 @@ describe('AssistantShell Auth, Business Picker & Security', () => {
     );
 
     render(<AssistantShell />);
-    expect(await screen.findByRole('heading', { name: /Sign in to AI Assistant/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: /Sign in to AI Assistant/i }),
+    ).toBeInTheDocument();
 
     // 1. Wrong password
     server.use(
@@ -98,7 +100,9 @@ describe('AssistantShell Auth, Business Picker & Security', () => {
     fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'secret-pass' } });
     fireEvent.click(screen.getByRole('button', { name: /Sign in/i }));
 
-    expect(await screen.findByText(/Assistant Session Ready — Testing Trading Co/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Assistant Session Ready — Testing Trading Co/i),
+    ).toBeInTheDocument();
     expect(seenHeaders[0]).toBe('1');
     const loginCall = fetchSpy.mock.calls.find(([url]) => String(url).includes('/auth/login'));
     expect((loginCall?.[1] as RequestInit | undefined)?.credentials).toBe('include');
@@ -122,7 +126,9 @@ describe('AssistantShell Auth, Business Picker & Security', () => {
         HttpResponse.json({ success: false, code: 'SESSION_EXPIRED' }, { status: 401 }),
       ),
     );
-    fireEvent.change(screen.getByLabelText(/Active Business/i), { target: { value: 'biz-test-1' } });
+    fireEvent.change(screen.getByLabelText(/Active Business/i), {
+      target: { value: 'biz-test-1' },
+    });
     expect(
       await screen.findByText(/Your session expired\. Please sign in again\./i),
     ).toBeInTheDocument();
@@ -138,5 +144,22 @@ describe('AssistantShell Auth, Business Picker & Security', () => {
       expect(screen.getByRole('heading', { name: /Sign in to AI Assistant/i })).toBeInTheDocument();
     });
   });
-});
 
+  it('displays dedicated message when active business is inactive', async () => {
+    server.use(
+      http.get('*/api/assistant/auth/me', () =>
+        HttpResponse.json({
+          ...assistantMeFixture,
+          assistantEnabledForBusiness: false,
+          business: {
+            ...assistantMeFixture.business,
+            isActive: false,
+          },
+        }),
+      ),
+    );
+
+    render(<AssistantShell />);
+    expect(await screen.findByText(/This business is inactive/i)).toBeInTheDocument();
+  });
+});
