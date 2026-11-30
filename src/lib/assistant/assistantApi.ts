@@ -10,25 +10,24 @@ export const ASSISTANT_LAST_BUSINESS_STORAGE_KEY = 'queerp_assistant_last_busine
 export class AssistantApiError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly retryAfter?: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.name = 'AssistantApiError';
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
-function getAssistantBaseUrl(): string {
+export function getAssistantBaseUrl(): string {
   const raw = (import.meta.env.VITE_ASSISTANT_API_URL || '').replace(/\/$/, '');
   if (!raw) return '/api/assistant';
   return raw.endsWith('/api/assistant') ? raw : `${raw}/api/assistant`;
 }
 
-async function requestAssistant<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+export async function requestAssistant<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Assistant-Request', '1');
@@ -58,7 +57,11 @@ async function requestAssistant<T>(
       typeof parsed.message === 'string' && parsed.message.trim()
         ? parsed.message
         : `Request failed (HTTP ${res.status})`;
-    throw new AssistantApiError(res.status, code, message);
+    const retryAfter =
+      typeof parsed.retryAfter === 'number' && Number.isFinite(parsed.retryAfter)
+        ? parsed.retryAfter
+        : undefined;
+    throw new AssistantApiError(res.status, code, message, retryAfter);
   }
 
   return parsed as unknown as T;
@@ -123,4 +126,3 @@ export const assistantApi = {
     return requestAssistant('/auth/logout', { method: 'POST', body: JSON.stringify({}) });
   },
 };
-
