@@ -1,5 +1,5 @@
-import { Navigate } from 'react-router-dom';
+import { AuthRedirect } from '@/components/auth-redirect';
 
 export default function Home() {
-  return <Navigate to="/signin" replace />;
+  return <AuthRedirect />;
 }
