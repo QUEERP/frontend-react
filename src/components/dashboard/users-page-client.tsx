@@ -24,6 +24,7 @@ import { NotificationBell } from './notification-bell'
 import { EditUserDialog } from './edit-user-dialog'
 
 import { Badge } from '@/components/ui/badge'
+import { cn } from '@/lib/utils'
 import {
   Card,
   CardContent,
@@ -99,7 +100,7 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
   const [selectedEditUser, setSelectedEditUser] = useState<any>(null)
   const navigate = useNavigate()
   const { toast } = useToast()
-  const { businessId: ctxBusinessId, business, loading: businessLoading } = useBusinessData()
+  const { businessId: ctxBusinessId, business, role, permissions, loading: businessLoading } = useBusinessData()
   const [usersLoading, setUsersLoading] = useState(true)
   const [users, setUsers] = useState<Array<{
     id: string
@@ -111,12 +112,68 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
     lastLogin: string
     membershipId?: string
   }>>([])
+  const [planMeta, setPlanMeta] = useState<{
+    planName?: string
+    maxUsers?: number
+    currentUsersCount?: number
+    canAddMore?: boolean
+  } | null>(null)
   const API_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:5002').replace(/\/$/, '')
   const getCookie = React.useCallback((name: string) => {
     if (typeof document === 'undefined') return ''
     const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([$?*|{}\\]\\^])/g, '\\$1') + '=([^;]*)'))
     return match ? decodeURIComponent(match[1]) : ''
   }, [])
+
+  const currentUserId = useMemo(() => {
+    try {
+      const token = getCookie('token') || getCookie('accessToken')
+      if (!token) return ''
+      const payloadBase64 = token.split('.')[1]
+      if (!payloadBase64) return ''
+      const decoded = JSON.parse(atob(payloadBase64))
+      return decoded?.userId || decoded?.id || ''
+    } catch {
+      return ''
+    }
+  }, [getCookie])
+
+  const isAdmin = useMemo(() => {
+    const roleName = (role?.name || '').toLowerCase()
+    if (roleName === 'admin' || roleName === 'super_admin' || roleName === 'owner') return true
+    if (business?.ownerId && currentUserId && business.ownerId === currentUserId) return true
+    return false
+  }, [role, business, currentUserId])
+
+  const canCreateUser = useMemo(() => {
+    if (isAdmin) return true
+    if (!permissions || !Array.isArray(permissions)) return false
+    return permissions.some((p: string) => {
+      const lower = String(p || '').toLowerCase()
+      return (
+        lower === 'user:create' ||
+        lower === 'users:create' ||
+        lower === 'user:add' ||
+        lower === 'users:add' ||
+        lower === 'user_management:create' ||
+        lower === 'usermanagement:create'
+      )
+    })
+  }, [isAdmin, permissions])
+
+  const maxUsers = useMemo(() => {
+    if (planMeta?.maxUsers !== undefined) return planMeta.maxUsers
+    const plan = (business?.subscription?.planName || '').toLowerCase()
+    if (plan.includes('enterprise') || plan.includes('custom') || plan.includes('unlimited')) return Infinity
+    if (plan.includes('90-day') || plan.includes('90 day') || (plan.includes('free') && !plan.includes('growth') && !plan.includes('7'))) return 3
+    if (plan.includes('growth') || plan.includes('7') || plan.includes('premium')) return 5
+    return 5
+  }, [planMeta, business])
+
+  const isLimitReached = useMemo(() => {
+    if (maxUsers === Infinity) return false
+    return users.length >= maxUsers
+  }, [users.length, maxUsers])
 
   const resolvedBusinessId = useMemo(() => {
     const fromProp = (businessId || '').trim()
@@ -178,6 +235,9 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
         membershipId: u.id,
       }))
       setUsers(list)
+      if (data?.meta) {
+        setPlanMeta(data.meta)
+      }
       if (showSuccessToast) {
         toast({
           title: 'Success',
@@ -296,6 +356,22 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
   }
 
   const openInviteDialog = () => {
+    if (!canCreateUser) {
+      toast({
+        title: 'Access Denied',
+        description: "Only Admins or users with 'user:create' permission can invite users.",
+        variant: 'destructive',
+      })
+      return
+    }
+    if (isLimitReached) {
+      toast({
+        title: 'User Limit Reached',
+        description: `Your subscription allows up to ${maxUsers} users (1 Admin + ${maxUsers - 1} team members). You currently have ${users.length} users. Please upgrade your subscription to add more users.`,
+        variant: 'destructive',
+      })
+      return
+    }
     setIsInviteDialogOpen(true)
     setInviteSearchTerm('')
     setSelectedInviteUser(null)
@@ -355,6 +431,24 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
   }
 
   const handleInviteUser = async () => {
+    if (!canCreateUser) {
+      toast({
+        title: 'Access Denied',
+        description: "Only Admins or users with 'user:create' permission can invite users.",
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (isLimitReached) {
+      toast({
+        title: 'User Limit Reached',
+        description: `Your subscription allows up to ${maxUsers} users (1 Admin + ${maxUsers - 1} team members). You currently have ${users.length} users. Please upgrade your subscription to add more users.`,
+        variant: 'destructive',
+      })
+      return
+    }
+
     if (!selectedInviteUser?.email) {
       toast({
         title: 'Warning',
@@ -405,6 +499,22 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
   }
 
   const handleAddUserClick = () => {
+    if (!canCreateUser) {
+      toast({
+        title: 'Access Denied',
+        description: "Only Admins or users with 'user:create' permission can add users.",
+        variant: 'destructive',
+      })
+      return
+    }
+    if (isLimitReached) {
+      toast({
+        title: 'User Limit Reached',
+        description: `Your subscription allows up to ${maxUsers} users (1 Admin + ${maxUsers - 1} team members). You currently have ${users.length} users. Please upgrade your subscription to add more users.`,
+        variant: 'destructive',
+      })
+      return
+    }
     if (business?.isActive === false) {
       setIsBusinessInactiveDialogOpen(true)
       return
@@ -506,11 +616,31 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
               <UserIcon className="size-4 text-muted-foreground dark:text-slate-400" />
             </div>
             <div>
-              <CardTitle className="text-base font-bold text-foreground dark:text-slate-100">
-                User Directory
-              </CardTitle>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <CardTitle className="text-base font-bold text-foreground dark:text-slate-100">
+                  User Directory
+                </CardTitle>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "px-2.5 py-0.5 text-xs font-semibold rounded-full border",
+                    isLimitReached
+                      ? "bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                      : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+                  )}
+                >
+                  <UsersIcon className="size-3 mr-1 inline" />
+                  Seats: {users.length} / {maxUsers === Infinity ? 'Unlimited' : maxUsers}
+                  {isLimitReached && <span className="ml-1 text-rose-600 font-bold">(Full)</span>}
+                </Badge>
+              </div>
               <CardDescription className="text-[13px] mt-1 text-muted-foreground dark:text-slate-400">
                 View and manage all your business users in one place.
+                {maxUsers === 5 && (
+                  <span className="block mt-0.5 text-xs text-slate-500 font-medium">
+                    Growth Plan ($7): 1 Admin + up to 4 team members ({users.length}/5 seats used)
+                  </span>
+                )}
               </CardDescription>
             </div>
           </div>
@@ -539,15 +669,52 @@ export function UsersPageClient({ businessId }: { businessId: string }) {
             </Select>
             <Button
               size="sm"
-              className="h-9 rounded-full cursor-pointer px-4 flex items-center gap-1.5 text-[13px] font-medium bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors dark:bg-blue-600 dark:hover:bg-blue-700"
+              disabled={!canCreateUser || isLimitReached}
+              title={
+                !canCreateUser
+                  ? "Only Admin or users with 'user:create' permission can add users"
+                  : isLimitReached
+                  ? `Limit reached: max ${maxUsers} users allowed on your plan`
+                  : "Add new user"
+              }
+              className={cn(
+                "h-9 rounded-full px-4 flex items-center gap-1.5 text-[13px] font-medium shadow-sm transition-colors",
+                !canCreateUser || isLimitReached
+                  ? "bg-slate-200 text-slate-500 cursor-not-allowed dark:bg-slate-800 dark:text-slate-500"
+                  : "bg-blue-600 hover:bg-blue-700 text-white cursor-pointer dark:bg-blue-600 dark:hover:bg-blue-700"
+              )}
               onClick={handleAddUserClick}
             >
-              <PlusIcon className="size-3.5" />
+              {!canCreateUser ? (
+                <ShieldIcon className="size-3.5" />
+              ) : (
+                <PlusIcon className="size-3.5" />
+              )}
               Add User
             </Button>
           </div>
         </CardHeader>
         <CardContent className="pt-0">
+          {isLimitReached && (
+            <div className="mb-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
+              <div className="flex items-center gap-2">
+                <span className="font-bold">⚠️ Seat Limit Reached:</span>
+                <span>Your plan allows up to {maxUsers} users (1 Admin + {maxUsers - 1} team members). All {users.length} seats are currently assigned.</span>
+              </div>
+              <a
+                href="/#pricing"
+                className="shrink-0 font-bold underline hover:text-amber-900 dark:hover:text-white"
+              >
+                Upgrade Plan
+              </a>
+            </div>
+          )}
+          {!canCreateUser && (
+            <div className="mb-4 p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-2 text-xs">
+              <ShieldIcon className="size-4 text-slate-500 shrink-0" />
+              <span>You have read-only access to users. Only Admins or users with <strong>user:create</strong> permission can create or add team members.</span>
+            </div>
+          )}
           <Table>
             <TableHeader>
               <TableRow>

@@ -33,7 +33,15 @@ import {
   ActivityIcon,
   CalendarDaysIcon,
   SlidersHorizontal,
-  FileTextIcon
+  FileTextIcon,
+  Receipt,
+  DollarSign,
+  ArrowUpRight,
+  Pencil,
+  Lock,
+  Globe,
+  Sparkles,
+  CheckCheck
 } from 'lucide-react';
 import {
   Sidebar,
@@ -141,6 +149,7 @@ interface BusinessItem {
   isActive: boolean;
   createdAt: string;
   allocatedModules?: string[];
+  allocatedPlans?: string[];
   owner?: { id: string; name: string; email: string };
   subscription?: {
     id: string;
@@ -158,6 +167,33 @@ interface BusinessItem {
     bills: number;
     customers: number;
   };
+}
+
+export interface SubscriptionTierItem {
+  id: string;
+  name: string;
+  planKey: string;
+  tagline?: string | null;
+  priceUsd: number;
+  amountMinor: number;
+  currency: string;
+  interval: string;
+  durationDays: number;
+  trialDays: number;
+  maxUsers: number;
+  features: string[];
+  isActive: boolean;
+  isPublic: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  allocatedBusinesses?: Array<{
+    id: string;
+    name: string;
+    legalName?: string | null;
+    isActive: boolean;
+  }>;
+  allocatedCount?: number;
 }
 
 export const ALLOCATABLE_MODULES = [
@@ -224,6 +260,20 @@ export const ALLOCATABLE_MODULES = [
     category: 'Legal',
     badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 border-orange-200 dark:border-orange-800',
   },
+  {
+    id: 'subscription',
+    name: 'Subscription & License',
+    description: 'Business plan tier, active subscription, user seats quota & renewal dates',
+    category: 'Billing',
+    badgeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+  },
+  {
+    id: 'ai_assistant',
+    name: 'AI Assistant',
+    description: 'Read-only conversational assistant for Procurement, Inventory, Sales & HR (strictly opt-in)',
+    category: 'AI',
+    badgeClass: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 border-violet-200 dark:border-violet-800',
+  },
 ];
 
 interface PlatformUser {
@@ -246,6 +296,54 @@ interface ErpModule {
   actions: string[];
 }
 
+export interface SubscriptionPaymentItem {
+  id: string;
+  businessId: string;
+  razorpayPaymentId: string;
+  razorpaySubscriptionId?: string | null;
+  amountMinor: number;
+  currency: string;
+  feeMinor?: number | null;
+  taxMinor?: number | null;
+  status: string;
+  paidAt?: string | null;
+  createdAt: string;
+  business?: {
+    id: string;
+    name: string;
+    legalName?: string | null;
+    billingEmail?: string | null;
+    billingPhone?: string | null;
+    isActive: boolean;
+    settings?: {
+      email?: string | null;
+      phone?: string | null;
+      companyName?: string | null;
+    } | null;
+    owner?: {
+      id: string;
+      name: string;
+      email: string;
+    } | null;
+    businessSubscriptions?: Array<{
+      id: string;
+      planKey?: string;
+      planName?: string;
+      status: string;
+      currentPeriodStart?: string | null;
+      currentPeriodEnd?: string | null;
+      seatsIncluded?: number | null;
+    }>;
+  };
+}
+
+export interface PaymentStats {
+  totalCount: number;
+  paidCount: number;
+  totalCollectedUSD: string;
+  totalCollectedCents: number;
+}
+
 export type AdminView =
   | 'overview'
   | 'subs_all'
@@ -253,6 +351,8 @@ export type AdminView =
   | 'subs_expiring'
   | 'subs_expired'
   | 'subs_analytics'
+  | 'subs_tiers'
+  | 'payments_all'
   | 'biz_all'
   | 'biz_active'
   | 'biz_disabled'
@@ -270,6 +370,22 @@ const formatDate = (dateStr: string | null | undefined) => {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
+    });
+  } catch {
+    return dateStr;
+  }
+};
+
+const formatDateTime = (dateStr: string | null | undefined) => {
+  if (!dateStr) return '—';
+  try {
+    const d = new Date(dateStr);
+    return d.toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
     });
   } catch {
     return dateStr;
@@ -297,6 +413,9 @@ export default function AdminDashboardPage() {
   const [businesses, setBusinesses] = useState<BusinessItem[]>([]);
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [modules, setModules] = useState<ErpModule[]>([]);
+  const [payments, setPayments] = useState<SubscriptionPaymentItem[]>([]);
+  const [paymentStats, setPaymentStats] = useState<PaymentStats | null>(null);
+  const [tiers, setTiers] = useState<SubscriptionTierItem[]>([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -304,6 +423,50 @@ export default function AdminDashboardPage() {
   // Search & Filter inputs
   const [searchTerm, setSearchTerm] = useState('');
   const [subPlanFilter, setSubPlanFilter] = useState('ALL');
+  const [paymentSearch, setPaymentSearch] = useState('');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'ALL' | 'PAID' | 'FAILED'>('ALL');
+  const [selectedPaymentForDetails, setSelectedPaymentForDetails] = useState<SubscriptionPaymentItem | null>(null);
+  const [paymentDetailsModalOpen, setPaymentDetailsModalOpen] = useState(false);
+
+  // Tiers Search & Filter
+  const [tierSearchTerm, setTierSearchTerm] = useState('');
+  const [tierVisibilityFilter, setTierVisibilityFilter] = useState<'ALL' | 'PUBLIC' | 'RESTRICTED'>('ALL');
+  const [tierStatusFilter, setTierStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+
+  // Modals for Tiers
+  const [isCreateTierOpen, setIsCreateTierOpen] = useState(false);
+  const [isEditTierOpen, setIsEditTierOpen] = useState(false);
+  const [selectedTierForEdit, setSelectedTierForEdit] = useState<SubscriptionTierItem | null>(null);
+  const [isAllocateTierModalOpen, setIsAllocateTierModalOpen] = useState(false);
+  const [selectedTierForAllocation, setSelectedTierForAllocation] = useState<SubscriptionTierItem | null>(null);
+  const [selectedBizIdsForTierAllocation, setSelectedBizIdsForTierAllocation] = useState<string[]>([]);
+  const [tierBizSearch, setTierBizSearch] = useState('');
+  const [isSavingTierAllocation, setIsSavingTierAllocation] = useState(false);
+
+  // Modals for Allocating Plans to a Business
+  const [isAllocatePlansModalOpen, setIsAllocatePlansModalOpen] = useState(false);
+  const [targetBusinessForPlans, setTargetBusinessForPlans] = useState<BusinessItem | null>(null);
+  const [selectedAllocatedPlans, setSelectedAllocatedPlans] = useState<string[]>([]);
+  const [isSavingPlans, setIsSavingPlans] = useState(false);
+  const [planAllocationMode, setPlanAllocationMode] = useState<'default' | 'custom'>('default');
+
+  // Form state for create / edit tier
+  const [tierForm, setTierForm] = useState({
+    name: '',
+    planKey: '',
+    tagline: '',
+    priceUsd: '0',
+    interval: 'month',
+    durationDays: 30,
+    trialDays: 0,
+    maxUsers: 5,
+    features: 'Full System Access\nStandard ERP modules',
+    isActive: true,
+    isPublic: true,
+    sortOrder: 0,
+    allocatedBusinessIds: [] as string[],
+  });
+  const [isTierSubmitting, setIsTierSubmitting] = useState(false);
 
   // Modals
   const [activateModalOpen, setActivateModalOpen] = useState(false);
@@ -325,9 +488,9 @@ export default function AdminDashboardPage() {
   const [selectedDays, setSelectedDays] = useState<number>(30);
   const [extendUnit, setExtendUnit] = useState<'days' | 'months'>('days');
   const [extendDays, setExtendDays] = useState<number>(30);
-  const [selectedPlan, setSelectedPlan] = useState<string>('Professional');
+  const [selectedPlan, setSelectedPlan] = useState<string>('Growth Plan');
   const [customPlan, setCustomPlan] = useState<string>('');
-  const [editPlanTier, setEditPlanTier] = useState<string>('Professional');
+  const [editPlanTier, setEditPlanTier] = useState<string>('Growth Plan');
   const [editCustomPlan, setEditCustomPlan] = useState<string>('');
   const [editNotes, setEditNotes] = useState<string>('');
   const [editKeepExpiry, setEditKeepExpiry] = useState<boolean>(true);
@@ -376,12 +539,14 @@ export default function AdminDashboardPage() {
     };
 
     try {
-      const [statsRes, subsRes, bizRes, usersRes, modsRes] = await Promise.all([
+      const [statsRes, subsRes, bizRes, usersRes, modsRes, paymentsRes, tiersRes] = await Promise.all([
         fetch(`${API_BASE}/api/subscriptions/stats`, { headers }),
         fetch(`${API_BASE}/api/subscriptions/all?limit=200`, { headers }),
         fetch(`${API_BASE}/api/subscriptions/businesses?limit=200`, { headers }),
         fetch(`${API_BASE}/api/subscriptions/users?limit=200`, { headers }),
         fetch(`${API_BASE}/api/modules`, { headers }),
+        fetch(`${API_BASE}/api/subscriptions/payments?limit=200`, { headers }),
+        fetch(`${API_BASE}/api/subscriptions/tiers`, { headers }),
       ]);
 
       if (statsRes.status === 401 || subsRes.status === 401 || statsRes.status === 403 || subsRes.status === 403) {
@@ -410,6 +575,15 @@ export default function AdminDashboardPage() {
       if (modsRes.ok) {
         const d = await modsRes.json();
         setModules(d.data || []);
+      }
+      if (paymentsRes && paymentsRes.ok) {
+        const d = await paymentsRes.json();
+        setPayments(d.data?.payments || []);
+        setPaymentStats(d.data?.stats || null);
+      }
+      if (tiersRes && tiersRes.ok) {
+        const d = await tiersRes.json();
+        setTiers(d.data?.tiers || []);
       }
     } catch (err) {
       console.error('Error fetching admin dashboard data:', err);
@@ -595,7 +769,11 @@ export default function AdminDashboardPage() {
     if (biz.allocatedModules && biz.allocatedModules.length > 0) {
       setSelectedAllocatedModules([...biz.allocatedModules]);
     } else {
-      setSelectedAllocatedModules(ALLOCATABLE_MODULES.map(m => m.id));
+      // Existing businesses with [] have standard ERP modules enabled by default;
+      // strictly opt-in modules like 'ai_assistant' must never be auto-selected.
+      setSelectedAllocatedModules(
+        ALLOCATABLE_MODULES.filter((m) => m.id !== 'ai_assistant').map((m) => m.id)
+      );
     }
     setAllocateModalOpen(true);
   };
@@ -640,6 +818,223 @@ export default function AdminDashboardPage() {
       toast.error(err.message || 'Failed to allocate modules');
     } finally {
       setIsSavingModules(false);
+    }
+  };
+
+  // ── PLAN TIERS HANDLERS ──────────────────────────────────────────────────────
+  const resetTierForm = () => {
+    setTierForm({
+      name: '',
+      planKey: '',
+      tagline: '',
+      priceUsd: '0',
+      interval: 'month',
+      durationDays: 30,
+      trialDays: 0,
+      maxUsers: 5,
+      features: 'Full System Access\nStandard ERP modules\nFinancial reporting',
+      isActive: true,
+      isPublic: true,
+      sortOrder: (tiers.length || 0) + 1,
+      allocatedBusinessIds: [],
+    });
+  };
+
+  const openCreateTierModal = () => {
+    resetTierForm();
+    setIsCreateTierOpen(true);
+  };
+
+  const openEditTierModal = (tier: SubscriptionTierItem) => {
+    setSelectedTierForEdit(tier);
+    setTierForm({
+      name: tier.name,
+      planKey: tier.planKey,
+      tagline: tier.tagline || '',
+      priceUsd: String(tier.priceUsd),
+      interval: tier.interval || 'month',
+      durationDays: tier.durationDays || 30,
+      trialDays: tier.trialDays || 0,
+      maxUsers: tier.maxUsers || 5,
+      features: (tier.features || []).join('\n'),
+      isActive: tier.isActive,
+      isPublic: tier.isPublic,
+      sortOrder: tier.sortOrder || 0,
+      allocatedBusinessIds: (tier.allocatedBusinesses || []).map(b => b.id),
+    });
+    setIsEditTierOpen(true);
+  };
+
+  const handleCreateTierSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tierForm.name.trim()) {
+      toast.error('Tier name is required');
+      return;
+    }
+    setIsTierSubmitting(true);
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/subscriptions/tiers`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(tierForm),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to create tier');
+      }
+      toast.success(`Plan Tier '${tierForm.name}' created successfully!`);
+      setIsCreateTierOpen(false);
+      resetTierForm();
+      fetchAllData(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Error creating tier');
+    } finally {
+      setIsTierSubmitting(false);
+    }
+  };
+
+  const handleEditTierSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTierForEdit) return;
+    setIsTierSubmitting(true);
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/subscriptions/tiers/${selectedTierForEdit.id}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(tierForm),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to update tier');
+      }
+      toast.success(`Plan Tier '${selectedTierForEdit.name}' updated successfully!`);
+      setIsEditTierOpen(false);
+      setSelectedTierForEdit(null);
+      fetchAllData(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Error updating tier');
+    } finally {
+      setIsTierSubmitting(false);
+    }
+  };
+
+  const handleDeleteTier = async (tier: SubscriptionTierItem) => {
+    if (tier.planKey === 'free_trial' || tier.planKey === 'growth') {
+      toast.error(`System core tier '${tier.name}' cannot be deleted. You can edit or deactivate it.`);
+      return;
+    }
+    if (!confirm(`Are you sure you want to delete or deactivate the tier '${tier.name}'?`)) {
+      return;
+    }
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/subscriptions/tiers/${tier.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to delete tier');
+      }
+      toast.success(`Tier '${tier.name}' removed or deactivated.`);
+      fetchAllData(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Error deleting tier');
+    }
+  };
+
+  const openAllocateTierModal = (tier: SubscriptionTierItem) => {
+    setSelectedTierForAllocation(tier);
+    const currentlyAllocated = (tier.allocatedBusinesses || []).map(b => b.id);
+    setSelectedBizIdsForTierAllocation([...currentlyAllocated]);
+    setTierBizSearch('');
+    setIsAllocateTierModalOpen(true);
+  };
+
+  const handleSaveTierAllocation = async () => {
+    if (!selectedTierForAllocation) return;
+    setIsSavingTierAllocation(true);
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API_BASE}/api/subscriptions/tiers/${selectedTierForAllocation.id}/allocate`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ businessIds: selectedBizIdsForTierAllocation }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to allocate tier');
+      }
+      toast.success(`Allocated '${selectedTierForAllocation.name}' to ${selectedBizIdsForTierAllocation.length} business(es).`);
+      setIsAllocateTierModalOpen(false);
+      setSelectedTierForAllocation(null);
+      fetchAllData(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Error allocating tier');
+    } finally {
+      setIsSavingTierAllocation(false);
+    }
+  };
+
+  // ── ALLOCATE PLANS TO BUSINESS HANDLERS ────────────────────────────────────
+  const openAllocatePlansModal = (biz: BusinessItem) => {
+    setTargetBusinessForPlans(biz);
+    if (biz.allocatedPlans && biz.allocatedPlans.length > 0) {
+      setSelectedAllocatedPlans([...biz.allocatedPlans]);
+      setPlanAllocationMode('custom');
+    } else {
+      setSelectedAllocatedPlans([]);
+      setPlanAllocationMode('default');
+    }
+    setIsAllocatePlansModalOpen(true);
+  };
+
+  const handleSaveAllocatedPlans = async () => {
+    if (!targetBusinessForPlans) return;
+    setIsSavingPlans(true);
+    try {
+      const token = getAuthToken();
+      const plansToSend = planAllocationMode === 'default' ? [] : selectedAllocatedPlans;
+      const res = await fetch(`${API_BASE}/api/subscriptions/businesses/allocate-plans`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          businessId: targetBusinessForPlans.id,
+          planKeys: plansToSend,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to allocate plans');
+      }
+      toast.success(
+        plansToSend.length > 0
+          ? `Allocated ${plansToSend.length} plan(s) to ${targetBusinessForPlans.name}`
+          : `Reset to standard public plans for ${targetBusinessForPlans.name}`
+      );
+      setIsAllocatePlansModalOpen(false);
+      setTargetBusinessForPlans(null);
+      fetchAllData(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Error allocating plans');
+    } finally {
+      setIsSavingPlans(false);
     }
   };
 
@@ -854,9 +1249,9 @@ export default function AdminDashboardPage() {
     setDurationUnit('days');
     setExtendDays(30);
     setExtendUnit('days');
-    setSelectedPlan('Professional');
+    setSelectedPlan('Growth Plan');
     setCustomPlan('');
-    setEditPlanTier('Professional');
+    setEditPlanTier('Growth Plan');
     setEditCustomPlan('');
     setEditNotes('');
     setEditKeepExpiry(true);
@@ -971,6 +1366,56 @@ export default function AdminDashboardPage() {
     });
   }, [modules, searchTerm]);
 
+  const displayedPayments = useMemo(() => {
+    return payments.filter(p => {
+      if (paymentStatusFilter !== 'ALL') {
+        const isPaid = (p.status || '').toLowerCase() === 'paid' || (p.status || '').toLowerCase() === 'captured';
+        if (paymentStatusFilter === 'PAID' && !isPaid) return false;
+        if (paymentStatusFilter === 'FAILED' && isPaid) return false;
+      }
+      if (paymentSearch.trim()) {
+        const q = paymentSearch.toLowerCase().trim();
+        const pId = (p.razorpayPaymentId || '').toLowerCase();
+        const bName = (p.business?.name || '').toLowerCase();
+        const bLegal = (p.business?.legalName || '').toLowerCase();
+        const bEmail = (p.business?.billingEmail || '').toLowerCase();
+        const oEmail = (p.business?.owner?.email || '').toLowerCase();
+        const oName = (p.business?.owner?.name || '').toLowerCase();
+        const sEmail = (p.business?.settings?.email || '').toLowerCase();
+        return (
+          pId.includes(q) ||
+          bName.includes(q) ||
+          bLegal.includes(q) ||
+          bEmail.includes(q) ||
+          oEmail.includes(q) ||
+          oName.includes(q) ||
+          sEmail.includes(q)
+        );
+      }
+      return true;
+    });
+  }, [payments, paymentSearch, paymentStatusFilter]);
+
+  const displayedTiers = useMemo(() => {
+    return tiers.filter(t => {
+      const q = tierSearchTerm.toLowerCase().trim();
+      const name = (t.name || '').toLowerCase();
+      const planKey = (t.planKey || '').toLowerCase();
+      const tagline = (t.tagline || '').toLowerCase();
+      const matchesSearch = !q || name.includes(q) || planKey.includes(q) || tagline.includes(q);
+
+      let matchesVisibility = true;
+      if (tierVisibilityFilter === 'PUBLIC') matchesVisibility = t.isPublic;
+      if (tierVisibilityFilter === 'RESTRICTED') matchesVisibility = !t.isPublic;
+
+      let matchesStatus = true;
+      if (tierStatusFilter === 'ACTIVE') matchesStatus = t.isActive;
+      if (tierStatusFilter === 'INACTIVE') matchesStatus = !t.isActive;
+
+      return matchesSearch && matchesVisibility && matchesStatus;
+    });
+  }, [tiers, tierSearchTerm, tierVisibilityFilter, tierStatusFilter]);
+
   const availablePlans = useMemo(() => {
     const set = new Set<string>();
     subscriptions.forEach(s => {
@@ -984,11 +1429,10 @@ export default function AdminDashboardPage() {
     if (status === 'ACTIVE' && expiresAt && (remainingDays === null || remainingDays === undefined || remainingDays > 0)) {
       const isUrgent = remainingDays !== null && remainingDays !== undefined && remainingDays <= 7;
       return (
-        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-          isUrgent 
-            ? 'bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800' 
-            : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-        }`}>
+        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${isUrgent
+          ? 'bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
+          : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+          }`}>
           <span className={`size-1.5 rounded-full ${isUrgent ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}`} />
           ACTIVE {isUrgent ? '(Expiring Soon)' : ''}
         </span>
@@ -1038,6 +1482,8 @@ export default function AdminDashboardPage() {
     subs_expiring: { title: 'Expiring Soon (Next 7 Days)', subtitle: 'Licenses requiring urgent renewal attention' },
     subs_expired: { title: 'Expired & Suspended Licenses', subtitle: 'Lapsed or deactivated tenant subscriptions' },
     subs_analytics: { title: 'Tier Distribution & Analytics', subtitle: 'Adoption rates across Starter, Professional, and Enterprise tiers' },
+    subs_tiers: { title: 'Subscription Plan Tiers & Allocations', subtitle: 'Create, govern, and allocate subscription packages, pricing, durations, quotas, and business allocations' },
+    payments_all: { title: 'Subscription Payments', subtitle: 'Real-time record of Razorpay charges, USD payments, and active business subscriptions' },
     biz_all: { title: 'All Tenant Businesses', subtitle: 'Directory of all multi-tenant organizations on QueErp' },
     biz_active: { title: 'Active Businesses', subtitle: 'Tenants with live access enabled' },
     biz_disabled: { title: 'Disabled Businesses', subtitle: 'Suspended tenant accounts with access revoked' },
@@ -1056,7 +1502,7 @@ export default function AdminDashboardPage() {
     <DashboardThemeProvider>
       <SidebarProvider defaultOpen={true}>
         <div className="flex min-h-screen w-full bg-background text-foreground font-sans">
-          
+
           {/* ── LEFT SIDEBAR (Matching AppSidebar Layout & Styling) ── */}
           <Sidebar collapsible="offcanvas" className="border-r border-border bg-card dark:bg-[#15171a] dark:border-[#23272c]">
             {/* Header Context matching AppSidebar */}
@@ -1192,12 +1638,45 @@ export default function AdminDashboardPage() {
                             </span>
                           </SidebarMenuSubButton>
                         </SidebarMenuSubItem>
+
+                        <SidebarMenuSubItem>
+                          <SidebarMenuSubButton
+                            size="sm"
+                            isActive={currentView === 'subs_tiers'}
+                            onClick={() => setView('subs_tiers')}
+                            className={`cursor-pointer text-xs ${currentView === 'subs_tiers' ? 'font-bold text-indigo-700 dark:text-indigo-300' : ''}`}
+                          >
+                            <span className="flex items-center gap-1.5 flex-1">
+                              <Crown className="size-3 text-indigo-500" />
+                              <span>Plan Tiers</span>
+                            </span>
+                            <span className="ml-auto font-mono text-[10px] bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 px-1.5 py-0.2 rounded-full font-bold">
+                              {tiers.length}
+                            </span>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
                       </SidebarMenuSub>
                     </CollapsibleContent>
                   </Collapsible>
                 </SidebarMenuItem>
 
-                {/* 3. Businesses */}
+                {/* 3. Payments */}
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    className={`rounded-xl my-0.5 cursor-pointer ${currentView === 'payments_all' ? 'bg-emerald-50/70 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 font-bold' : ''}`}
+                    isActive={currentView === 'payments_all'}
+                    onClick={() => setView('payments_all')}
+                    tooltip="Payments"
+                  >
+                    <Receipt className="size-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="font-semibold text-xs flex-1 text-left">Payments</span>
+                    <span className="ml-auto font-mono text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 px-1.5 py-0.2 rounded-full font-bold">
+                      {payments.length}
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+
+                {/* 4. Businesses */}
                 <SidebarMenuItem>
                   <Collapsible open={isBizOpen} onOpenChange={setIsBizOpen}>
                     <CollapsibleTrigger asChild>
@@ -1498,12 +1977,12 @@ export default function AdminDashboardPage() {
 
             {/* Body Content Container (Matching dashboard-page-client.tsx) */}
             <div className="flex min-h-[calc(100vh-65px)] flex-col gap-6 bg-background px-4 pb-10 pt-6 sm:px-6 lg:px-8 w-full min-w-0">
-              
+
               {/* ── VIEW 1: OVERVIEW ────────────────────────────────────────── */}
               {currentView === 'overview' && (
                 <div className="space-y-6">
                   {/* Stat Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                     <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] transition-all hover:shadow-[0_8px_30px_rgba(0,0,0,0.04)] hover:-translate-y-0.5 dark:border-[#23272c] dark:bg-[#181a20]">
                       <CardHeader className="flex flex-row items-center justify-between pb-2 pt-6">
                         <CardDescription className="text-[13px] font-medium text-muted-foreground">Total Tenants</CardDescription>
@@ -1573,10 +2052,27 @@ export default function AdminDashboardPage() {
                         </p>
                       </CardContent>
                     </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] transition-all hover:shadow-[0_8px_30px_rgba(0,0,0,0.04)] hover:-translate-y-0.5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <CardHeader className="flex flex-row items-center justify-between pb-2 pt-6">
+                        <CardDescription className="text-[13px] font-medium text-muted-foreground">USD Revenue</CardDescription>
+                        <div className="flex size-9 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
+                          <DollarSign className="size-4" />
+                        </div>
+                      </CardHeader>
+                      <CardContent className="pb-6">
+                        <CardTitle className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 font-mono">
+                          {isLoading ? '...' : (paymentStats?.totalCollectedUSD || '$0.00')}
+                        </CardTitle>
+                        <p className="mt-1 text-xs font-medium text-muted-foreground">
+                          From <span className="text-foreground font-semibold">{paymentStats?.paidCount ?? payments.length}</span> paid payment(s)
+                        </p>
+                      </CardContent>
+                    </Card>
                   </div>
 
                   {/* Functionality Launchpad */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
                     <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 flex flex-col justify-between dark:border-[#23272c] dark:bg-[#181a20]">
                       <div>
                         <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm mb-1.5">
@@ -1598,7 +2094,45 @@ export default function AdminDashboardPage() {
 
                     <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 flex flex-col justify-between dark:border-[#23272c] dark:bg-[#181a20]">
                       <div>
+                        <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm mb-1.5">
+                          <Crown className="size-4" />
+                          <span>Plan Tiers</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          Create packages, set USD prices, user seat quotas, and allocate custom tiers to businesses.
+                        </p>
+                      </div>
+                      <Button
+                        onClick={() => setView('subs_tiers')}
+                        variant="outline"
+                        className="mt-4 w-full border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-900/50 dark:text-indigo-300 dark:hover:bg-indigo-950/30 font-semibold text-xs h-9 rounded-xl"
+                      >
+                        <span>Manage Tiers ({tiers.length})</span>
+                      </Button>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 flex flex-col justify-between dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div>
                         <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-sm mb-1.5">
+                          <Receipt className="size-4" />
+                          <span>Subscription Payments</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          Audit user checkout payments, captured USD transactions, and live business activations.
+                        </p>
+                      </div>
+                      <Button
+                        onClick={() => setView('payments_all')}
+                        variant="outline"
+                        className="mt-4 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/50 dark:text-emerald-300 dark:hover:bg-emerald-950/30 font-semibold text-xs h-9 rounded-xl"
+                      >
+                        <span>View Payments ({payments.length})</span>
+                      </Button>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 flex flex-col justify-between dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div>
+                        <div className="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-bold text-sm mb-1.5">
                           <Building2Icon className="size-4" />
                           <span>Tenants & Businesses</span>
                         </div>
@@ -1609,7 +2143,7 @@ export default function AdminDashboardPage() {
                       <Button
                         onClick={() => setView('biz_all')}
                         variant="outline"
-                        className="mt-4 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/50 dark:text-emerald-300 dark:hover:bg-emerald-950/30 font-semibold text-xs h-9 rounded-xl"
+                        className="mt-4 w-full border-blue-200 text-blue-700 hover:bg-blue-50 dark:border-blue-900/50 dark:text-blue-300 dark:hover:bg-blue-950/30 font-semibold text-xs h-9 rounded-xl"
                       >
                         <span>View Businesses ({businesses.length})</span>
                       </Button>
@@ -1667,7 +2201,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* ── VIEW 2: SUBSCRIPTIONS (All, Active, Expiring, Expired) ─── */}
-              {isSubsCategory && currentView !== 'subs_analytics' && (
+              {isSubsCategory && currentView !== 'subs_analytics' && currentView !== 'subs_tiers' && (
                 <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] overflow-hidden dark:border-[#23272c] dark:bg-[#181a20]">
                   <div className="p-4 sm:p-5 border-b border-border bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="relative flex-1 max-w-md">
@@ -2004,6 +2538,7 @@ export default function AdminDashboardPage() {
                           <th className="py-3 px-4">Platform Status</th>
                           <th className="py-3 px-4">Subscription Plan</th>
                           <th className="py-3 px-4">Allocated Modules</th>
+                          <th className="py-3 px-4">Allowed Plans</th>
                           <th className="py-3 px-4">Users</th>
                           <th className="py-3 px-4">Created Date</th>
                           <th className="py-3 px-4 text-right">Actions</th>
@@ -2012,7 +2547,7 @@ export default function AdminDashboardPage() {
                       <tbody className="divide-y divide-border/60">
                         {displayedBusinesses.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="text-center py-12 text-muted-foreground">
+                            <td colSpan={9} className="text-center py-12 text-muted-foreground">
                               No businesses match your search filter.
                             </td>
                           </tr>
@@ -2078,7 +2613,7 @@ export default function AdminDashboardPage() {
                                 {b.allocatedModules && b.allocatedModules.length > 0 ? (
                                   <div className="flex flex-col gap-1 items-start">
                                     <Badge variant="outline" className="text-[10px] py-0.5 px-2 font-semibold bg-purple-50/80 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800">
-                                      {b.allocatedModules.length === ALLOCATABLE_MODULES.length ? 'All 9 Modules' : `${b.allocatedModules.length} Modules`}
+                                      {b.allocatedModules.length === ALLOCATABLE_MODULES.length ? `All ${ALLOCATABLE_MODULES.length} Modules` : `${b.allocatedModules.length} Modules`}
                                     </Badge>
                                     <div className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={b.allocatedModules.map(m => ALLOCATABLE_MODULES.find(am => am.id === m)?.name || m).join(', ')}>
                                       {b.allocatedModules.map(m => ALLOCATABLE_MODULES.find(am => am.id === m)?.name || m).join(', ')}
@@ -2087,6 +2622,25 @@ export default function AdminDashboardPage() {
                                 ) : (
                                   <Badge variant="outline" className="text-[10px] py-0.5 px-2 text-slate-500 bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800">
                                     All (Default)
+                                  </Badge>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4">
+                                {b.allocatedPlans && b.allocatedPlans.length > 0 ? (
+                                  <div className="flex flex-col gap-1 items-start">
+                                    <Badge variant="outline" className="text-[10px] py-0.5 px-2 font-semibold bg-indigo-50/80 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800 flex items-center gap-1">
+                                      <Lock className="size-2.5" />
+                                      {b.allocatedPlans.length} Allowed
+                                    </Badge>
+                                    <div className="text-[10px] text-muted-foreground truncate max-w-[130px]" title={b.allocatedPlans.join(', ')}>
+                                      {b.allocatedPlans.map(k => tiers.find(t => t.planKey === k)?.name || k).join(', ')}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <Badge variant="outline" className="text-[10px] py-0.5 px-2 text-slate-500 bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 flex items-center gap-1">
+                                    <Globe className="size-2.5" />
+                                    Public (All)
                                   </Badge>
                                 )}
                               </td>
@@ -2105,9 +2659,8 @@ export default function AdminDashboardPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleToggleBusiness(b)}
-                                    className={`h-7 px-2.5 text-[11px] font-semibold rounded-lg ${
-                                      b.isActive ? 'text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50' : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
-                                    }`}
+                                    className={`h-7 px-2.5 text-[11px] font-semibold rounded-lg ${b.isActive ? 'text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50' : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                                      }`}
                                   >
                                     {b.isActive ? 'Disable' : 'Enable'}
                                   </Button>
@@ -2134,10 +2687,21 @@ export default function AdminDashboardPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => openAllocateModal(b)}
-                                    className="h-7 px-2.5 text-[11px] font-semibold text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40 rounded-lg flex items-center gap-1"
+                                    className="h-7 px-2.5 text-[11px] font-semibold text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-900/50 hover:bg-purple-50 dark:hover:bg-purple-950/40 rounded-lg flex items-center gap-1 cursor-pointer"
                                   >
                                     <Layers className="size-3" />
                                     Modules
+                                  </Button>
+
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => openAllocatePlansModal(b)}
+                                    className="h-7 px-2.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-900/50 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg flex items-center gap-1 cursor-pointer"
+                                    title="Allocate Allowed Subscription Plans"
+                                  >
+                                    <Crown className="size-3" />
+                                    Plans
                                   </Button>
                                 </div>
                               </td>
@@ -2208,11 +2772,10 @@ export default function AdminDashboardPage() {
                               <td className="py-3.5 px-4">
                                 <Badge
                                   variant="secondary"
-                                  className={`text-[11px] font-semibold ${
-                                    u.role === 'SUPER_ADMIN' ? 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950 dark:text-amber-300' :
+                                  className={`text-[11px] font-semibold ${u.role === 'SUPER_ADMIN' ? 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950 dark:text-amber-300' :
                                     u.role === 'ADMIN' ? 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950 dark:text-purple-300' :
-                                    'bg-muted text-foreground'
-                                  }`}
+                                      'bg-muted text-foreground'
+                                    }`}
                                 >
                                   {u.role}
                                 </Badge>
@@ -2251,9 +2814,8 @@ export default function AdminDashboardPage() {
                                   size="sm"
                                   variant="outline"
                                   onClick={() => handleToggleUserStatus(u)}
-                                  className={`h-7 px-2.5 text-[11px] font-semibold rounded-lg ${
-                                    u.isActive ? 'text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50' : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
-                                  }`}
+                                  className={`h-7 px-2.5 text-[11px] font-semibold rounded-lg ${u.isActive ? 'text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50' : 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'
+                                    }`}
                                 >
                                   {u.isActive ? 'Deactivate' : 'Activate'}
                                 </Button>
@@ -2324,6 +2886,691 @@ export default function AdminDashboardPage() {
                 </div>
               )}
 
+              {/* ── VIEW: SUBSCRIPTION PLAN TIERS & ALLOCATION ───────────────── */}
+              {currentView === 'subs_tiers' && (
+                <div className="space-y-6">
+                  {/* Top Stats Banner */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Total Plan Tiers</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          <Crown className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-foreground font-mono">
+                          {tiers.length}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-semibold">Packages</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Active system & custom packages
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Public Plans</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <Globe className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 font-mono">
+                          {tiers.filter(t => t.isActive && t.isPublic).length}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-semibold">Active</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Visible to all businesses by default
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Restricted / Custom</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-300">
+                          <Lock className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-purple-600 dark:text-purple-400 font-mono">
+                          {tiers.filter(t => !t.isPublic).length}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-semibold">Private</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Only visible to allocated businesses
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Custom Business Allocations</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300">
+                          <Building2Icon className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-blue-600 dark:text-blue-400 font-mono">
+                          {businesses.filter(b => b.allocatedPlans && b.allocatedPlans.length > 0).length}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-semibold">Tenants</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Restricted to approved tier(s) only
+                      </p>
+                    </Card>
+                  </div>
+
+                  {/* Filter and Action Bar */}
+                  <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-4 sm:p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="relative flex-1 max-w-md">
+                        <Search className="size-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          type="text"
+                          placeholder="Search tier by name, slug key, or tagline..."
+                          value={tierSearchTerm}
+                          onChange={(e) => setTierSearchTerm(e.target.value)}
+                          className="pl-9 bg-background text-xs h-10 border-border rounded-xl text-foreground"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* Visibility Filter */}
+                        <div className="flex items-center rounded-xl border border-border p-0.5 bg-muted/40">
+                          <button
+                            type="button"
+                            onClick={() => setTierVisibilityFilter('ALL')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierVisibilityFilter === 'ALL'
+                                ? 'bg-background shadow-xs text-foreground font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            All ({tiers.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTierVisibilityFilter('PUBLIC')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierVisibilityFilter === 'PUBLIC'
+                                ? 'bg-background shadow-xs text-emerald-600 font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            Public ({tiers.filter(t => t.isPublic).length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTierVisibilityFilter('RESTRICTED')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierVisibilityFilter === 'RESTRICTED'
+                                ? 'bg-background shadow-xs text-purple-600 font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            Restricted ({tiers.filter(t => !t.isPublic).length})
+                          </button>
+                        </div>
+
+                        {/* Status Filter */}
+                        <div className="flex items-center rounded-xl border border-border p-0.5 bg-muted/40">
+                          <button
+                            type="button"
+                            onClick={() => setTierStatusFilter('ALL')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierStatusFilter === 'ALL'
+                                ? 'bg-background shadow-xs text-foreground font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            All Status
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTierStatusFilter('ACTIVE')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierStatusFilter === 'ACTIVE'
+                                ? 'bg-background shadow-xs text-emerald-600 font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            Active
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTierStatusFilter('INACTIVE')}
+                            className={`px-3 py-1 text-xs rounded-lg font-medium transition-all cursor-pointer ${
+                              tierStatusFilter === 'INACTIVE'
+                                ? 'bg-background shadow-xs text-rose-600 font-bold'
+                                : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            Inactive
+                          </button>
+                        </div>
+
+                        {/* Add New Tier Button */}
+                        <Button
+                          onClick={openCreateTierModal}
+                          className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs h-10 px-4 gap-1.5 shadow-sm cursor-pointer ml-auto sm:ml-0"
+                        >
+                          <Plus className="size-4" />
+                          <span>Add New Tier</span>
+                        </Button>
+                      </div>
+                    </div>
+                  </Card>
+
+                  {/* Tiers Grid */}
+                  {displayedTiers.length === 0 ? (
+                    <Card className="rounded-2xl border-border bg-card p-12 text-center text-muted-foreground dark:border-[#23272c] dark:bg-[#181a20]">
+                      <Crown className="size-10 mx-auto text-muted-foreground/40 mb-3" />
+                      <p className="text-sm font-semibold text-foreground">No subscription tiers found</p>
+                      <p className="text-xs text-muted-foreground mt-1">Try adjusting your search or filter terms.</p>
+                      <Button
+                        onClick={openCreateTierModal}
+                        variant="outline"
+                        className="mt-4 rounded-xl text-xs gap-1.5"
+                      >
+                        <Plus className="size-3.5" />
+                        Create First Tier
+                      </Button>
+                    </Card>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {displayedTiers.map((tier) => (
+                        <Card
+                          key={tier.id}
+                          className={`rounded-2xl border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-6 flex flex-col justify-between relative transition-all hover:shadow-[0_8px_30px_rgba(0,0,0,0.05)] dark:border-[#23272c] dark:bg-[#181a20] ${
+                            !tier.isActive ? 'opacity-65' : ''
+                          }`}
+                        >
+                          <div>
+                            {/* Card Top Badges */}
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <code className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground font-bold">
+                                  {tier.planKey}
+                                </code>
+                                {tier.isPublic ? (
+                                  <Badge className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
+                                    <Globe className="size-2.5 mr-1" /> Public
+                                  </Badge>
+                                ) : (
+                                  <Badge className="bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-[10px] font-bold">
+                                    <Lock className="size-2.5 mr-1" /> Restricted
+                                  </Badge>
+                                )}
+                              </div>
+
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  tier.isActive
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                    : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                                }`}
+                              >
+                                {tier.isActive ? 'Active' : 'Inactive'}
+                              </span>
+                            </div>
+
+                            {/* Name & Tagline */}
+                            <h3 className="text-lg font-bold text-foreground mt-1 flex items-center justify-between">
+                              <span>{tier.name}</span>
+                              <span className="text-xs font-mono font-bold text-muted-foreground">
+                                #{tier.sortOrder || 1}
+                              </span>
+                            </h3>
+                            <p className="text-xs text-muted-foreground mb-4 min-h-[32px] line-clamp-2">
+                              {tier.tagline || 'Custom enterprise and business subscription package.'}
+                            </p>
+
+                            {/* Price */}
+                            <div className="p-3.5 rounded-xl bg-muted/40 border border-border/80 mb-4 flex items-baseline justify-between">
+                              <div>
+                                <span className="text-2xl font-black text-foreground">
+                                  {tier.priceUsd > 0 ? `$${tier.priceUsd}` : '$0'}
+                                </span>
+                                <span className="text-xs text-muted-foreground font-semibold ml-1">
+                                  {tier.interval === 'custom'
+                                    ? 'Custom Pricing'
+                                    : tier.interval === 'one_time'
+                                    ? `for ${tier.durationDays}d`
+                                    : `/${tier.interval}`}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-mono text-muted-foreground font-bold">
+                                {tier.currency || 'USD'}
+                              </span>
+                            </div>
+
+                            {/* Specs Bar */}
+                            <div className="grid grid-cols-3 gap-2 py-2 px-2.5 rounded-xl bg-background border border-border text-[11px] text-center mb-4">
+                              <div>
+                                <div className="text-muted-foreground text-[10px]">Validity</div>
+                                <div className="font-bold text-foreground">{tier.durationDays} Days</div>
+                              </div>
+                              <div className="border-x border-border px-1">
+                                <div className="text-muted-foreground text-[10px]">Free Trial</div>
+                                <div className="font-bold text-foreground">
+                                  {tier.trialDays > 0 ? `${tier.trialDays} Days` : 'None'}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-muted-foreground text-[10px]">Seat Quota</div>
+                                <div className="font-bold text-foreground">
+                                  {tier.maxUsers >= 999999 ? 'Unlimited' : `${tier.maxUsers} Users`}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Features Preview */}
+                            <div className="space-y-1.5 mb-5 border-t border-border/60 pt-3 text-xs">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
+                                Features Included
+                              </span>
+                              {(tier.features || []).slice(0, 4).map((feat, idx) => (
+                                <div key={idx} className="flex items-start gap-2">
+                                  <CheckCircle2 className="size-3.5 text-emerald-600 mt-0.5 shrink-0" />
+                                  <span className="text-muted-foreground text-[11px] leading-tight line-clamp-1">{feat}</span>
+                                </div>
+                              ))}
+                              {(tier.features || []).length > 4 && (
+                                <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold pl-5">
+                                  +{tier.features.length - 4} additional capability terms
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Allocated Businesses Status Box */}
+                            <div className="p-3 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 mb-4">
+                              <div className="flex items-center justify-between text-xs mb-1.5">
+                                <span className="font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
+                                  <Building2Icon className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                                  <span>Allocated Businesses</span>
+                                </span>
+                                <Badge variant="secondary" className="text-[10px] bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-300 font-bold">
+                                  {tier.allocatedCount || 0}
+                                </Badge>
+                              </div>
+
+                              {tier.allocatedCount && tier.allocatedCount > 0 ? (
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
+                                    {(tier.allocatedBusinesses || []).slice(0, 5).map((b) => (
+                                      <span
+                                        key={b.id}
+                                        className="inline-flex items-center text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-[#181a20] border border-indigo-200 dark:border-indigo-800 font-medium text-foreground truncate max-w-[120px]"
+                                        title={b.name}
+                                      >
+                                        {b.name}
+                                      </span>
+                                    ))}
+                                    {(tier.allocatedBusinesses || []).length > 5 && (
+                                      <span className="text-[10px] text-muted-foreground self-center">
+                                        +{(tier.allocatedBusinesses || []).length - 5} more
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-indigo-700/80 dark:text-indigo-300/80 mt-1">
+                                    Only these organizations see and can activate this tier on their checkout.
+                                  </p>
+                                </div>
+                              ) : tier.isPublic ? (
+                                <p className="text-[11px] text-muted-foreground">
+                                  Default public package: Visible to all registered businesses unless custom allocations are assigned.
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                                  Restricted package: Hidden from all businesses until you allocate it to specific tenants.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Card Footer Actions */}
+                          <div className="pt-4 border-t border-border flex items-center justify-between gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openAllocateTierModal(tier)}
+                              className="text-xs h-8 rounded-xl flex-1 border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-900/50 dark:text-indigo-300 dark:hover:bg-indigo-950/40 font-semibold gap-1.5 cursor-pointer"
+                            >
+                              <Building2Icon className="size-3.5" />
+                              <span>Allocate Businesses</span>
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openEditTierModal(tier)}
+                              className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+                              title="Edit Tier"
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteTier(tier)}
+                              disabled={tier.planKey === 'free_trial' || tier.planKey === 'growth'}
+                              className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                              title={tier.planKey === 'free_trial' || tier.planKey === 'growth' ? 'System Core Tier' : 'Delete / Deactivate Tier'}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        </Card>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── VIEW: SUBSCRIPTION PAYMENTS ─────────────────────────────── */}
+              {currentView === 'payments_all' && (
+                <div className="space-y-6">
+                  {/* Top Stats Banner */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Total USD Revenue</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <DollarSign className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 font-mono">
+                          {paymentStats?.totalCollectedUSD || '$0.00'}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-semibold">USD</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Processed securely via Razorpay Gateway
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Total Transactions</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-300">
+                          <Receipt className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-foreground font-mono">
+                          {paymentStats?.totalCount ?? payments.length}
+                        </span>
+                        <span className="text-xs text-muted-foreground">charges</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        All recorded checkout payments
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Paid / Captured</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <CheckCircle2 className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 font-mono">
+                          {paymentStats?.paidCount ?? payments.filter(p => p.status === 'paid' || p.status === 'captured').length}
+                        </span>
+                        <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">successful</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Active paid business licenses
+                      </p>
+                    </Card>
+
+                    <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] p-5 dark:border-[#23272c] dark:bg-[#181a20]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-muted-foreground">Standard Pricing</span>
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          <CreditCardIcon className="size-4" />
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-baseline gap-2">
+                        <span className="text-2xl font-bold tracking-tight text-indigo-600 dark:text-indigo-400 font-mono">
+                          $7.00
+                        </span>
+                        <span className="text-xs text-muted-foreground">USD / month</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        Growth package (Up to 5 team seats)
+                      </p>
+                    </Card>
+                  </div>
+
+                  {/* Payments Table Card */}
+                  <Card className="rounded-2xl border-border bg-card shadow-[0_2px_10px_rgba(0,0,0,0.02)] overflow-hidden dark:border-[#23272c] dark:bg-[#181a20]">
+                    {/* Toolbar */}
+                    <div className="p-4 sm:p-5 border-b border-border bg-muted/20 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="relative flex-1 max-w-md">
+                        <Search className="size-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          type="text"
+                          placeholder="Search payment ID (pay_...), business name, owner email..."
+                          value={paymentSearch}
+                          onChange={(e) => setPaymentSearch(e.target.value)}
+                          className="pl-9 bg-background text-xs h-10 border-border rounded-xl text-foreground"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border">
+                          <button
+                            type="button"
+                            onClick={() => setPaymentStatusFilter('ALL')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${paymentStatusFilter === 'ALL'
+                              ? 'bg-background text-foreground shadow-sm'
+                              : 'text-muted-foreground hover:text-foreground'
+                              }`}
+                          >
+                            All ({payments.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentStatusFilter('PAID')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${paymentStatusFilter === 'PAID'
+                              ? 'bg-emerald-600 text-white shadow-sm'
+                              : 'text-muted-foreground hover:text-foreground'
+                              }`}
+                          >
+                            <span className="size-1.5 rounded-full bg-emerald-400" />
+                            <span>Paid ({payments.filter(p => p.status === 'paid' || p.status === 'captured').length})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentStatusFilter('FAILED')}
+                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${paymentStatusFilter === 'FAILED'
+                              ? 'bg-rose-600 text-white shadow-sm'
+                              : 'text-muted-foreground hover:text-foreground'
+                              }`}
+                          >
+                            Failed ({payments.filter(p => p.status !== 'paid' && p.status !== 'captured').length})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Table */}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-muted-foreground uppercase text-[11px] font-semibold tracking-wider">
+                            <th className="py-3 px-4">Payment & Gateway</th>
+                            <th className="py-3 px-4">Business / Tenant</th>
+                            <th className="py-3 px-4">Payer / Customer</th>
+                            <th className="py-3 px-4">Subscription Plan</th>
+                            <th className="py-3 px-4">Amount</th>
+                            <th className="py-3 px-4">Status</th>
+                            <th className="py-3 px-4">Payment Date</th>
+                            <th className="py-3 px-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {displayedPayments.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="text-center py-12 text-muted-foreground">
+                                <div className="flex flex-col items-center justify-center gap-2">
+                                  <Receipt className="size-8 text-muted-foreground/40" />
+                                  <p className="font-semibold text-sm">No payment records found</p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {paymentSearch ? 'Try clearing your search term.' : 'Payments made by business owners will appear here automatically.'}
+                                  </p>
+                                </div>
+                              </td>
+                            </tr>
+                          ) : (
+                            displayedPayments.map((payment) => {
+                              const isPaid = payment.status.toLowerCase() === 'paid' || payment.status.toLowerCase() === 'captured';
+                              const activeSub = payment.business?.businessSubscriptions?.[0];
+                              const amountFormatted = `$${(payment.amountMinor / 100).toFixed(2)} ${payment.currency || 'USD'}`;
+                              const payerEmail = payment.business?.billingEmail || payment.business?.settings?.email || payment.business?.owner?.email || '—';
+                              const payerPhone = payment.business?.billingPhone || payment.business?.settings?.phone || '—';
+
+                              return (
+                                <tr key={payment.id} className="hover:bg-muted/30 transition-colors">
+                                  {/* Payment ID & Gateway */}
+                                  <td className="py-3.5 px-4">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono font-bold text-foreground text-xs">
+                                        {payment.razorpayPaymentId}
+                                      </span>
+                                      <button
+                                        onClick={() => handleCopy(payment.razorpayPaymentId, `pay-${payment.id}`)}
+                                        className="text-muted-foreground hover:text-foreground p-0.5"
+                                        title="Copy Payment ID"
+                                      >
+                                        {copiedId === `pay-${payment.id}` ? (
+                                          <Check className="size-3 text-emerald-500" />
+                                        ) : (
+                                          <Copy className="size-3" />
+                                        )}
+                                      </button>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 mt-0.5">
+                                      <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono bg-blue-50/50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 dark:border-blue-800">
+                                        Razorpay Gateway
+                                      </Badge>
+                                    </div>
+                                  </td>
+
+                                  {/* Business / Tenant */}
+                                  <td className="py-3.5 px-4">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-bold text-foreground text-xs">
+                                        {payment.business?.name || 'Unknown Business'}
+                                      </span>
+                                      {payment.business?.isActive ? (
+                                        <Badge className="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 text-[10px] py-0 px-1 font-medium">
+                                          Active
+                                        </Badge>
+                                      ) : (
+                                        <Badge variant="secondary" className="text-[10px] py-0 px-1">
+                                          Disabled
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] font-mono text-muted-foreground block mt-0.5">
+                                      ID: {payment.businessId.slice(0, 16)}...
+                                    </span>
+                                  </td>
+
+                                  {/* Payer / Customer */}
+                                  <td className="py-3.5 px-4">
+                                    <div className="font-medium text-foreground text-xs">
+                                      {payment.business?.owner?.name || payment.business?.name || 'Owner'}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-muted-foreground truncate max-w-[200px]" title={payerEmail}>
+                                      {payerEmail}
+                                    </div>
+                                    {payerPhone !== '—' && (
+                                      <div className="text-[10px] text-muted-foreground/80 font-mono">
+                                        {payerPhone}
+                                      </div>
+                                    )}
+                                  </td>
+
+                                  {/* Plan */}
+                                  <td className="py-3.5 px-4">
+                                    <div className="font-semibold text-foreground text-xs flex items-center gap-1.5">
+                                      <Crown className="size-3 text-indigo-600 dark:text-indigo-400" />
+                                      <span>{activeSub?.planName || (activeSub?.planKey === 'growth' ? 'Growth Plan' : activeSub?.planKey === 'free_trial' ? 'Free Trial' : 'Growth Plan ($7 USD)')}</span>
+                                    </div>
+                                    <span className="text-[10px] text-muted-foreground block mt-0.5">
+                                      1-Month Access • Up to {activeSub?.seatsIncluded || 5} seats
+                                    </span>
+                                    {activeSub?.currentPeriodEnd && (
+                                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium block">
+                                        Valid until {formatDate(activeSub.currentPeriodEnd)}
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  {/* Amount */}
+                                  <td className="py-3.5 px-4">
+                                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                                      {amountFormatted}
+                                    </span>
+                                  </td>
+
+                                  {/* Status */}
+                                  <td className="py-3.5 px-4">
+                                    {isPaid ? (
+                                      <Badge className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 text-xs py-1 px-2.5 font-semibold gap-1">
+                                        <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" />
+                                        <span>Paid / Captured</span>
+                                      </Badge>
+                                    ) : (
+                                      <Badge className="bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800 text-xs py-1 px-2.5 font-semibold gap-1">
+                                        <XCircle className="size-3 text-rose-600 dark:text-rose-400" />
+                                        <span>{payment.status}</span>
+                                      </Badge>
+                                    )}
+                                  </td>
+
+                                  {/* Paid Date */}
+                                  <td className="py-3.5 px-4">
+                                    <span className="text-xs text-foreground font-medium block">
+                                      {formatDateTime(payment.paidAt || payment.createdAt)}
+                                    </span>
+                                  </td>
+
+                                  {/* Actions */}
+                                  <td className="py-3.5 px-4 text-right">
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setSelectedPaymentForDetails(payment);
+                                        setPaymentDetailsModalOpen(true);
+                                      }}
+                                      className="h-8 rounded-xl text-xs font-semibold px-3 border-border hover:bg-muted"
+                                    >
+                                      Details
+                                    </Button>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Card>
+                </div>
+              )}
+
             </div>
           </SidebarInset>
         </div>
@@ -2332,8 +3579,11 @@ export default function AdminDashboardPage() {
 
         {/* MODAL 1: ACTIVATE SUBSCRIPTION */}
         <Dialog open={activateModalOpen} onOpenChange={setActivateModalOpen}>
-          <DialogContent className="sm:max-w-md bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl">
-            <DialogHeader>
+          <DialogContent
+            data-lenis-prevent="true"
+            className="sm:max-w-lg max-h-[88vh] flex flex-col bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl p-0 overflow-hidden shadow-2xl overscroll-contain"
+          >
+            <DialogHeader className="p-5 pb-3 border-b border-border/80 shrink-0">
               <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
                 <ShieldCheck className="size-5 text-emerald-600" />
                 <span>Activate Business Subscription</span>
@@ -2343,7 +3593,10 @@ export default function AdminDashboardPage() {
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4 py-2 text-xs">
+            <div
+              className="p-5 overflow-y-auto flex-1 space-y-4 text-xs overscroll-contain"
+              data-lenis-prevent="true"
+            >
               {/* Target Business Select (Contains ALL businesses) */}
               <div>
                 <label className="font-semibold text-foreground block mb-1.5 text-xs">Target Business</label>
@@ -2372,31 +3625,164 @@ export default function AdminDashboardPage() {
 
               {/* Plan Tier Selection */}
               <div>
-                <label className="font-semibold text-foreground block mb-1.5 text-xs">Plan Tier</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {['Starter', 'Professional', 'Enterprise', 'Growth', 'Custom'].map((plan) => (
-                    <button
-                      key={plan}
-                      type="button"
-                      onClick={() => setSelectedPlan(plan)}
-                      className={`py-2 px-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                        selectedPlan === plan 
-                          ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-500 dark:text-blue-300 font-bold' 
-                          : 'border-border bg-card text-foreground hover:bg-muted'
+                <label className="font-semibold text-foreground block mb-2 text-xs">
+                  Select Subscription Plan Tier
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {/* Option 1: 90 Days Free Trial */}
+                  <div
+                    onClick={() => {
+                      setSelectedPlan('Free Trial (90-Day)');
+                      setDurationUnit('days');
+                      setSelectedDays(90);
+                      if (!actionNotes || actionNotes.includes('activated by Admin')) {
+                        setActionNotes('90-Day Free Trial ($0, 3 seats) activated by Admin');
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${selectedPlan === 'Free Trial (90-Day)'
+                        ? 'border-amber-500 bg-amber-50/60 text-amber-900 dark:bg-amber-950/40 dark:border-amber-500 dark:text-amber-200 shadow-sm ring-1 ring-amber-500/30'
+                        : 'border-border bg-card hover:bg-muted/50 text-foreground'
                       }`}
-                    >
-                      {plan}
-                    </button>
-                  ))}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <span>⭐</span>
+                        <span>90 Days Free Trial</span>
+                      </span>
+                      <Badge variant="outline" className="text-[10px] py-0 px-1 font-bold bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/50 dark:text-amber-200">
+                        $0
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1 leading-tight">
+                      Full exploration • Up to 3 Users quota
+                    </p>
+                  </div>
+
+                  {/* Option 2: $7 Growth Plan */}
+                  <div
+                    onClick={() => {
+                      if (selectedPlan !== 'Growth Plan' && selectedPlan !== 'Growth Plan (7-Day Trial)') {
+                        setSelectedPlan('Growth Plan');
+                        setDurationUnit('days');
+                        setSelectedDays(30);
+                        if (!actionNotes || actionNotes.includes('activated by Admin')) {
+                          setActionNotes('Growth Plan ($7 USD, 5 seats) activated by Admin');
+                        }
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${selectedPlan === 'Growth Plan' || selectedPlan === 'Growth Plan (7-Day Trial)'
+                        ? 'border-blue-600 bg-blue-50/70 text-blue-900 dark:bg-blue-950/50 dark:border-blue-500 dark:text-blue-200 shadow-sm ring-1 ring-blue-500/30'
+                        : 'border-border bg-card hover:bg-muted/50 text-foreground'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <Crown className="size-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>Growth Plan</span>
+                      </span>
+                      <Badge className="text-[10px] py-0 px-1 font-bold bg-blue-600 text-white">
+                        $7 USD
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1 leading-tight">
+                      Multi-user ERP • Up to 5 Users (1 Admin + 4)
+                    </p>
+                  </div>
+
+                  {/* Option 3: Custom */}
+                  <div
+                    onClick={() => {
+                      setSelectedPlan('Custom');
+                    }}
+                    className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${selectedPlan === 'Custom'
+                        ? 'border-purple-600 bg-purple-50/60 text-purple-900 dark:bg-purple-950/40 dark:border-purple-500 dark:text-purple-200 shadow-sm ring-1 ring-purple-500/30'
+                        : 'border-border bg-card hover:bg-muted/50 text-foreground'
+                      }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <SlidersHorizontal className="size-3.5 text-purple-600 dark:text-purple-400" />
+                        <span>Custom Tier</span>
+                      </span>
+                      <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono">
+                        Flexible
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1 leading-tight">
+                      Custom plan name & custom seat terms
+                    </p>
+                  </div>
                 </div>
+
+                {/* Sub-selector when Growth Plan is selected */}
+                {(selectedPlan === 'Growth Plan' || selectedPlan === 'Growth Plan (7-Day Trial)') && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-blue-50/40 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/50 space-y-2">
+                    <span className="text-[11px] font-bold text-foreground block">
+                      Select Growth Plan Term Package:
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlan('Growth Plan');
+                          setDurationUnit('days');
+                          setSelectedDays(30);
+                          setActionNotes('Growth Plan (1-Month Paid Package) activated by Admin');
+                        }}
+                        className={`p-2 rounded-lg border text-left text-xs transition-all cursor-pointer ${selectedPlan === 'Growth Plan'
+                            ? 'border-blue-600 bg-blue-600 text-white font-bold shadow-sm'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span>1-Month Access</span>
+                          <span className="font-mono text-[10px] opacity-90">30 Days</span>
+                        </div>
+                        <span className={`text-[10px] block mt-0.5 ${selectedPlan === 'Growth Plan' ? 'text-blue-100' : 'text-muted-foreground'}`}>
+                          Standard $7.00 USD monthly term
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlan('Growth Plan (7-Day Trial)');
+                          setDurationUnit('days');
+                          setSelectedDays(7);
+                          setActionNotes('Growth Plan 7-Day Free Trial activated by Admin');
+                        }}
+                        className={`p-2 rounded-lg border text-left text-xs transition-all cursor-pointer ${selectedPlan === 'Growth Plan (7-Day Trial)'
+                            ? 'border-indigo-600 bg-indigo-600 text-white font-bold shadow-sm'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span>7-Day Free Trial</span>
+                          <span className="font-mono text-[10px] opacity-90">7 Days</span>
+                        </div>
+                        <span className={`text-[10px] block mt-0.5 ${selectedPlan === 'Growth Plan (7-Day Trial)' ? 'text-indigo-100' : 'text-muted-foreground'}`}>
+                          7-day free trial on Growth tier
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Custom Plan Name Input */}
                 {selectedPlan === 'Custom' && (
-                  <Input
-                    type="text"
-                    placeholder="Enter custom plan name..."
-                    value={customPlan}
-                    onChange={(e) => setCustomPlan(e.target.value)}
-                    className="mt-2 text-xs rounded-xl bg-background border-input text-foreground"
-                  />
+                  <div className="mt-2.5">
+                    <label className="text-[11px] font-semibold text-foreground block mb-1">
+                      Custom Plan Name:
+                    </label>
+                    <Input
+                      type="text"
+                      placeholder="e.g. Enterprise, Corporate, Partner Tier..."
+                      value={customPlan}
+                      onChange={(e) => setCustomPlan(e.target.value)}
+                      className="text-xs rounded-xl bg-background border-input text-foreground"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -2411,22 +3797,20 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setDurationUnit('days')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
-                        durationUnit === 'days'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${durationUnit === 'days'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Days
                     </button>
                     <button
                       type="button"
                       onClick={() => setDurationUnit('months')}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
-                        durationUnit === 'months'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${durationUnit === 'months'
+                        ? 'bg-blue-600 text-white shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Months
                     </button>
@@ -2458,11 +3842,10 @@ export default function AdminDashboardPage() {
                           key={days}
                           type="button"
                           onClick={() => setSelectedDays(days)}
-                          className={`py-1 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
-                            selectedDays === days
-                              ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-500 dark:text-blue-300 font-bold'
-                              : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-                          }`}
+                          className={`py-1 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${selectedDays === days
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-500 dark:text-blue-300 font-bold'
+                            : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                            }`}
                         >
                           {days} days
                         </button>
@@ -2494,11 +3877,10 @@ export default function AdminDashboardPage() {
                           key={months}
                           type="button"
                           onClick={() => setSelectedDuration(months)}
-                          className={`py-1 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${
-                            selectedDuration === months
-                              ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-500 dark:text-blue-300 font-bold'
-                              : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-                          }`}
+                          className={`py-1 px-2.5 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer ${selectedDuration === months
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:border-blue-500 dark:text-blue-300 font-bold'
+                            : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
+                            }`}
                         >
                           {months} mo{months > 1 ? 's' : ''}
                         </button>
@@ -2539,7 +3921,7 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <DialogFooter className="gap-2 sm:gap-0">
+            <DialogFooter className="p-4 border-t border-border/80 shrink-0 bg-muted/20 flex sm:justify-between items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => setActivateModalOpen(false)} className="rounded-xl">
                 Cancel
               </Button>
@@ -2554,6 +3936,887 @@ export default function AdminDashboardPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+
+        {/* ── MODAL 1: CREATE SUBSCRIPTION TIER ───────────────────────────── */}
+        <Dialog open={isCreateTierOpen} onOpenChange={setIsCreateTierOpen}>
+          <DialogContent
+            data-lenis-prevent="true"
+            className="sm:max-w-xl max-h-[88vh] flex flex-col bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl p-0 overflow-hidden shadow-2xl overscroll-contain"
+          >
+            <DialogHeader className="p-5 pb-3 border-b border-border/80 shrink-0">
+              <div className="flex items-center justify-between">
+                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    <Crown className="size-4" />
+                  </div>
+                  <span>Create Subscription Plan Tier</span>
+                </DialogTitle>
+                <Badge variant="outline" className="text-[10px] py-0.5 px-2 bg-muted font-bold font-mono">
+                  USD ($)
+                </Badge>
+              </div>
+              <DialogDescription className="text-xs text-muted-foreground mt-1">
+                Define a new subscription package, price in USD, quota, validity, and business allocation rules.
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={handleCreateTierSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Tier Name <span className="text-rose-500">*</span>
+                  </label>
+                  <Input
+                    required
+                    placeholder="e.g. Agency Pro"
+                    value={tierForm.name}
+                    onChange={(e) => setTierForm({ ...tierForm, name: e.target.value })}
+                    className="h-10 rounded-xl"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Plan Slug Key <span className="text-muted-foreground/60 text-[10px]">(Optional)</span>
+                  </label>
+                  <Input
+                    placeholder="e.g. agency_pro"
+                    value={tierForm.planKey}
+                    onChange={(e) => setTierForm({ ...tierForm, planKey: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })}
+                    className="h-10 rounded-xl font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Tagline / Brief Description
+                </label>
+                <Input
+                  placeholder="e.g. Tailored for growing agencies and multi-branch teams"
+                  value={tierForm.tagline}
+                  onChange={(e) => setTierForm({ ...tierForm, tagline: e.target.value })}
+                  className="h-10 rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Price (USD $) <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-sm">$</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      placeholder="7.00"
+                      value={tierForm.priceUsd}
+                      onChange={(e) => setTierForm({ ...tierForm, priceUsd: e.target.value })}
+                      className="pl-7 h-10 rounded-xl font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Billing Interval
+                  </label>
+                  <select
+                    value={tierForm.interval}
+                    onChange={(e) => setTierForm({ ...tierForm, interval: e.target.value })}
+                    className="w-full h-10 px-3 rounded-xl border border-input bg-background text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="month">Monthly (/mo)</option>
+                    <option value="year">Yearly (/yr)</option>
+                    <option value="one_time">One-Time Access</option>
+                    <option value="custom">Custom Scale</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Duration (Days)
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    required
+                    value={tierForm.durationDays}
+                    onChange={(e) => setTierForm({ ...tierForm, durationDays: parseInt(e.target.value) || 30 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Free Trial (Days) <span className="text-muted-foreground/60 text-[10px]">(0 for none)</span>
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={tierForm.trialDays}
+                    onChange={(e) => setTierForm({ ...tierForm, trialDays: parseInt(e.target.value) || 0 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Seat Quota (Max Users)
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={tierForm.maxUsers}
+                    onChange={(e) => setTierForm({ ...tierForm, maxUsers: parseInt(e.target.value) || 5 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Features List <span className="text-muted-foreground/60 text-[10px]">(One feature per line)</span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={tierForm.features}
+                  onChange={(e) => setTierForm({ ...tierForm, features: e.target.value })}
+                  className="w-full p-3 rounded-xl border border-input bg-background text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 font-sans"
+                  placeholder="Full System Access&#10;Up to 5 Users included&#10;Standard ERP modules"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-border bg-muted/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Package Visibility</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {tierForm.isPublic
+                        ? 'Public: Available to all businesses by default.'
+                        : 'Restricted: ONLY visible and activatable by allocated businesses.'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, isPublic: !tierForm.isPublic })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        tierForm.isPublic ? 'bg-emerald-600' : 'bg-purple-600'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          tierForm.isPublic ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs font-bold text-foreground">
+                      {tierForm.isPublic ? 'Public' : 'Restricted'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border/60 pt-2.5">
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Status</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {tierForm.isActive ? 'Active and operational' : 'Deactivated'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, isActive: !tierForm.isActive })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        tierForm.isActive ? 'bg-emerald-600' : 'bg-slate-400'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          tierForm.isActive ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs font-bold text-foreground">
+                      {tierForm.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Immediate Allocation Selector */}
+              <div className="space-y-2 border-t border-border/60 pt-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Building2Icon className="size-3.5 text-indigo-500" />
+                    <span>Allocate to Businesses Immediately ({tierForm.allocatedBusinessIds.length})</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, allocatedBusinessIds: businesses.map(b => b.id) })}
+                      className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold hover:underline"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-muted-foreground text-[10px]">•</span>
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, allocatedBusinessIds: [] })}
+                      className="text-[10px] text-muted-foreground hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-36 overflow-y-auto border border-border rounded-xl p-2 space-y-1 bg-muted/20">
+                  {businesses.map((biz) => {
+                    const checked = tierForm.allocatedBusinessIds.includes(biz.id);
+                    return (
+                      <label
+                        key={biz.id}
+                        className="flex items-center justify-between p-1.5 rounded-lg hover:bg-muted/60 cursor-pointer text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setTierForm({
+                                  ...tierForm,
+                                  allocatedBusinessIds: [...tierForm.allocatedBusinessIds, biz.id],
+                                });
+                              } else {
+                                setTierForm({
+                                  ...tierForm,
+                                  allocatedBusinessIds: tierForm.allocatedBusinessIds.filter(id => id !== biz.id),
+                                });
+                              }
+                            }}
+                            className="rounded border-input text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <span className="font-semibold text-foreground">{biz.name}</span>
+                          {biz.legalName && (
+                            <span className="text-[10px] text-muted-foreground">({biz.legalName})</span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-muted-foreground font-mono">{biz.owner?.email || ''}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2 border-t border-border flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsCreateTierOpen(false)}
+                  className="rounded-xl text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isTierSubmitting}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs"
+                >
+                  {isTierSubmitting ? 'Creating Tier...' : 'Create Subscription Tier'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* ── MODAL 2: EDIT SUBSCRIPTION TIER ─────────────────────────────── */}
+        <Dialog open={isEditTierOpen} onOpenChange={setIsEditTierOpen}>
+          <DialogContent
+            data-lenis-prevent="true"
+            className="sm:max-w-xl max-h-[88vh] flex flex-col bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl p-0 overflow-hidden shadow-2xl overscroll-contain"
+          >
+            <DialogHeader className="p-5 pb-3 border-b border-border/80 shrink-0">
+              <div className="flex items-center justify-between">
+                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    <Pencil className="size-4" />
+                  </div>
+                  <span>Edit Subscription Tier: {selectedTierForEdit?.name}</span>
+                </DialogTitle>
+                <code className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground font-bold">
+                  {selectedTierForEdit?.planKey}
+                </code>
+              </div>
+              <DialogDescription className="text-xs text-muted-foreground mt-1">
+                Update plan pricing, durations, seat quotas, features, and visibility settings.
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={handleEditTierSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Tier Name <span className="text-rose-500">*</span>
+                  </label>
+                  <Input
+                    required
+                    value={tierForm.name}
+                    onChange={(e) => setTierForm({ ...tierForm, name: e.target.value })}
+                    className="h-10 rounded-xl"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Plan Slug Key
+                  </label>
+                  <Input
+                    disabled
+                    value={tierForm.planKey}
+                    className="h-10 rounded-xl font-mono text-xs bg-muted text-muted-foreground cursor-not-allowed"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Tagline / Brief Description
+                </label>
+                <Input
+                  value={tierForm.tagline}
+                  onChange={(e) => setTierForm({ ...tierForm, tagline: e.target.value })}
+                  className="h-10 rounded-xl"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Price (USD $) <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-sm">$</span>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={tierForm.priceUsd}
+                      onChange={(e) => setTierForm({ ...tierForm, priceUsd: e.target.value })}
+                      className="pl-7 h-10 rounded-xl font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Billing Interval
+                  </label>
+                  <select
+                    value={tierForm.interval}
+                    onChange={(e) => setTierForm({ ...tierForm, interval: e.target.value })}
+                    className="w-full h-10 px-3 rounded-xl border border-input bg-background text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="month">Monthly (/mo)</option>
+                    <option value="year">Yearly (/yr)</option>
+                    <option value="one_time">One-Time Access</option>
+                    <option value="custom">Custom Scale</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Duration (Days)
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    required
+                    value={tierForm.durationDays}
+                    onChange={(e) => setTierForm({ ...tierForm, durationDays: parseInt(e.target.value) || 30 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Free Trial (Days)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={tierForm.trialDays}
+                    onChange={(e) => setTierForm({ ...tierForm, trialDays: parseInt(e.target.value) || 0 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Seat Quota (Max Users)
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={tierForm.maxUsers}
+                    onChange={(e) => setTierForm({ ...tierForm, maxUsers: parseInt(e.target.value) || 5 })}
+                    className="h-10 rounded-xl font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  Features List <span className="text-muted-foreground/60 text-[10px]">(One feature per line)</span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={tierForm.features}
+                  onChange={(e) => setTierForm({ ...tierForm, features: e.target.value })}
+                  className="w-full p-3 rounded-xl border border-input bg-background text-foreground text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 font-sans"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-border bg-muted/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Package Visibility</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {tierForm.isPublic
+                        ? 'Public: Available to all businesses by default.'
+                        : 'Restricted: ONLY visible and activatable by allocated businesses.'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, isPublic: !tierForm.isPublic })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        tierForm.isPublic ? 'bg-emerald-600' : 'bg-purple-600'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          tierForm.isPublic ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs font-bold text-foreground">
+                      {tierForm.isPublic ? 'Public' : 'Restricted'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-border/60 pt-2.5">
+                  <div>
+                    <div className="font-bold text-xs text-foreground">Status</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {tierForm.isActive ? 'Active and operational' : 'Deactivated'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTierForm({ ...tierForm, isActive: !tierForm.isActive })}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        tierForm.isActive ? 'bg-emerald-600' : 'bg-slate-400'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                          tierForm.isActive ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs font-bold text-foreground">
+                      {tierForm.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2 border-t border-border flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsEditTierOpen(false)}
+                  className="rounded-xl text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isTierSubmitting}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs"
+                >
+                  {isTierSubmitting ? 'Saving Changes...' : 'Save Tier Changes'}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* ── MODAL 3: ALLOCATE TIER TO BUSINESSES ─────────────────────────── */}
+        <Dialog open={isAllocateTierModalOpen} onOpenChange={setIsAllocateTierModalOpen}>
+          <DialogContent
+            data-lenis-prevent="true"
+            className="sm:max-w-xl max-h-[88vh] flex flex-col bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl p-0 overflow-hidden shadow-2xl overscroll-contain"
+          >
+            <DialogHeader className="p-5 pb-3 border-b border-border/80 shrink-0">
+              <div className="flex items-center justify-between">
+                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    <Building2Icon className="size-4" />
+                  </div>
+                  <span>Allocate Tier: {selectedTierForAllocation?.name}</span>
+                </DialogTitle>
+                <code className="text-[10px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground font-bold">
+                  {selectedTierForAllocation?.planKey}
+                </code>
+              </div>
+              <DialogDescription className="text-xs text-muted-foreground mt-1">
+                Select which business organizations are permitted to view and activate this subscription package.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="p-4 border-b border-border/80 bg-muted/20 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+              <div className="relative w-full sm:max-w-xs">
+                <Search className="size-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  type="text"
+                  placeholder="Search businesses..."
+                  value={tierBizSearch}
+                  onChange={(e) => setTierBizSearch(e.target.value)}
+                  className="pl-8 h-8 text-xs rounded-xl"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+                <span className="text-xs font-semibold text-muted-foreground">
+                  Selected: <strong className="text-foreground">{selectedBizIdsForTierAllocation.length}</strong> / {businesses.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedBizIdsForTierAllocation(businesses.map(b => b.id))}
+                    className="h-7 px-2 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                  >
+                    Select All
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedBizIdsForTierAllocation([])}
+                    className="h-7 px-2 text-[11px] font-bold text-muted-foreground hover:bg-muted"
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-1.5">
+              {businesses
+                .filter(b => {
+                  const q = tierBizSearch.toLowerCase().trim();
+                  return !q || b.name.toLowerCase().includes(q) || (b.legalName || '').toLowerCase().includes(q) || (b.owner?.email || '').toLowerCase().includes(q);
+                })
+                .map((biz) => {
+                  const isChecked = selectedBizIdsForTierAllocation.includes(biz.id);
+                  return (
+                    <label
+                      key={biz.id}
+                      className={`flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer ${
+                        isChecked
+                          ? 'border-indigo-400 bg-indigo-50/20 dark:bg-indigo-950/20 dark:border-indigo-800'
+                          : 'border-border bg-card hover:bg-muted/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedBizIdsForTierAllocation([...selectedBizIdsForTierAllocation, biz.id]);
+                            } else {
+                              setSelectedBizIdsForTierAllocation(selectedBizIdsForTierAllocation.filter(id => id !== biz.id));
+                            }
+                          }}
+                          className="size-4 rounded border-input text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <div>
+                          <div className="font-bold text-xs text-foreground flex items-center gap-1.5">
+                            <span>{biz.name}</span>
+                            {biz.countryCode && (
+                              <Badge variant="outline" className="text-[9px] py-0 px-1 bg-muted">
+                                {biz.countryCode}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            {biz.legalName || biz.owner?.name || 'Tenant'} • <span className="font-mono">{biz.owner?.email || ''}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          biz.isActive
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400'
+                            : 'bg-muted text-muted-foreground'
+                        }`}>
+                          {biz.isActive ? 'Active' : 'Disabled'}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
+            </div>
+
+            <DialogFooter className="p-4 border-t border-border flex items-center justify-between shrink-0">
+              <span className="text-[11px] text-muted-foreground">
+                Tenants not selected will not see this package if it is restricted.
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsAllocateTierModalOpen(false)}
+                  className="rounded-xl text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleSaveTierAllocation}
+                  disabled={isSavingTierAllocation}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs"
+                >
+                  {isSavingTierAllocation ? 'Saving...' : 'Save Allocations'}
+                </Button>
+              </div>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* ── MODAL 4: ALLOCATE PLANS TO BUSINESS ─────────────────────────── */}
+        <Dialog open={isAllocatePlansModalOpen} onOpenChange={setIsAllocatePlansModalOpen}>
+          <DialogContent
+            data-lenis-prevent="true"
+            className="sm:max-w-xl max-h-[88vh] flex flex-col bg-card border-border text-foreground dark:bg-[#181920] dark:border-[#24272c] rounded-2xl p-0 overflow-hidden shadow-2xl overscroll-contain"
+          >
+            <DialogHeader className="p-5 pb-3 border-b border-border/80 shrink-0">
+              <div className="flex items-center justify-between">
+                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                    <Crown className="size-4" />
+                  </div>
+                  <span>Allocate Subscription Plans: {targetBusinessForPlans?.name}</span>
+                </DialogTitle>
+                {targetBusinessForPlans?.countryCode && (
+                  <Badge variant="outline" className="text-[10px] py-0.5 px-2 bg-muted font-bold">
+                    {targetBusinessForPlans.countryCode}
+                  </Badge>
+                )}
+              </div>
+              <DialogDescription className="text-xs text-muted-foreground mt-1">
+                Configure which subscription plans are accessible to <strong className="text-foreground">{targetBusinessForPlans?.name}</strong>. Allocated tier(s) replace the standard $7 package while keeping Free Trial and Enterprise available.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* Allocation Mode Selector */}
+              <div className="p-3.5 rounded-xl border border-border bg-muted/30 space-y-3">
+                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground block">
+                  Plan Visibility Mode
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label
+                    onClick={() => {
+                      setPlanAllocationMode('default');
+                      setSelectedAllocatedPlans([]);
+                    }}
+                    className={`p-3 rounded-xl border cursor-pointer flex flex-col justify-between transition-all ${
+                      planAllocationMode === 'default'
+                        ? 'border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/20 ring-1 ring-emerald-500/30'
+                        : 'border-border bg-card hover:bg-muted/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="planAllocMode"
+                        checked={planAllocationMode === 'default'}
+                        onChange={() => {}}
+                        className="text-emerald-600"
+                      />
+                      <span className="font-bold text-xs text-foreground flex items-center gap-1">
+                        <Globe className="size-3 text-emerald-600" />
+                        Default Public Plans
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1.5">
+                      Business can view and activate all standard public packages (Free Trial, Growth, Enterprise).
+                    </p>
+                  </label>
+
+                  <label
+                    onClick={() => setPlanAllocationMode('custom')}
+                    className={`p-3 rounded-xl border cursor-pointer flex flex-col justify-between transition-all ${
+                      planAllocationMode === 'custom'
+                        ? 'border-indigo-500 bg-indigo-50/20 dark:bg-indigo-950/20 ring-1 ring-indigo-500/30'
+                        : 'border-border bg-card hover:bg-muted/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="planAllocMode"
+                        checked={planAllocationMode === 'custom'}
+                        onChange={() => {}}
+                        className="text-indigo-600"
+                      />
+                      <span className="font-bold text-xs text-foreground flex items-center gap-1">
+                        <Lock className="size-3 text-indigo-600" />
+                        Custom Allocated Plans
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground mt-1.5">
+                      Allocated tier(s) replace the $7 package. If multiple tiers are allocated, all of them will show. Free Trial and Enterprise remain available.
+                    </p>
+                  </label>
+                </div>
+              </div>
+
+              {/* Tiers Checklist */}
+              {planAllocationMode === 'custom' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Allowed Subscription Packages ({selectedAllocatedPlans.length} Selected)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSelectedAllocatedPlans(tiers.map(t => t.planKey))}
+                        className="h-6 px-2 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                      >
+                        Select All
+                      </Button>
+                      <span className="text-muted-foreground text-xs">|</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setSelectedAllocatedPlans([])}
+                        className="h-6 px-2 text-[11px] font-bold text-muted-foreground hover:bg-muted"
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {tiers.map((tier) => {
+                      const isChecked = selectedAllocatedPlans.includes(tier.planKey);
+                      return (
+                        <label
+                          key={tier.id}
+                          className={`flex items-start justify-between p-3.5 rounded-xl border transition-all cursor-pointer ${
+                            isChecked
+                              ? 'border-indigo-400 bg-indigo-50/20 dark:bg-indigo-950/20'
+                              : 'border-border bg-card hover:bg-muted/40'
+                          }`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedAllocatedPlans([...selectedAllocatedPlans, tier.planKey]);
+                                } else {
+                                  setSelectedAllocatedPlans(selectedAllocatedPlans.filter(k => k !== tier.planKey));
+                                }
+                              }}
+                              className="size-4 rounded border-input text-indigo-600 focus:ring-indigo-500 mt-0.5"
+                            />
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-xs text-foreground">{tier.name}</span>
+                                <code className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground">
+                                  {tier.planKey}
+                                </code>
+                                {tier.isPublic ? (
+                                  <span className="text-[10px] text-emerald-600 font-semibold">(Public)</span>
+                                ) : (
+                                  <span className="text-[10px] text-purple-600 font-semibold">(Restricted)</span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground mt-0.5">
+                                {tier.tagline || `${tier.durationDays} Days • Up to ${tier.maxUsers} users`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <div className="text-sm font-black text-foreground">
+                              {tier.priceUsd > 0 ? `$${tier.priceUsd}` : '$0'}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {tier.interval === 'custom' ? 'Custom' : `/${tier.interval}`}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200">
+                    <strong>Note:</strong> When this business visits <code className="font-mono bg-amber-100 dark:bg-amber-900/60 px-1 py-0.5 rounded">/dashboard/{targetBusinessForPlans?.id?.slice(0, 8)}.../subscription</code>, ONLY the packages checked above will be visible to them.
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="p-4 border-t border-border flex items-center justify-end gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsAllocatePlansModalOpen(false)}
+                className="rounded-xl text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleSaveAllocatedPlans}
+                disabled={isSavingPlans || (planAllocationMode === 'custom' && selectedAllocatedPlans.length === 0)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs"
+              >
+                {isSavingPlans ? 'Saving...' : 'Save Plan Allocations'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
 
         {/* MODAL 2: EXTEND SUBSCRIPTION */}
         <Dialog open={extendModalOpen} onOpenChange={setExtendModalOpen}>

@@ -148,7 +148,7 @@ export function AppSidebar() {
   const [isStatutoryRegistersOpen, setIsStatutoryRegistersOpen] = React.useState(false)
   const [statutoryReportsList, setStatutoryReportsList] = React.useState<any[]>([])
 
-  const { permissions, business, loading: isBusinessDataLoading } = useBusinessData()
+  const { permissions, business, role, loading: isBusinessDataLoading } = useBusinessData()
   const isBusinessLoaded = !isBusinessDataLoading && !isLoadingBusinesses
   const isIndia = (business as any)?.country === 'INDIA'
 
@@ -158,13 +158,35 @@ export function AppSidebar() {
     if (!allocated || !Array.isArray(allocated) || allocated.length === 0) {
       return true; // unrestricted default
     }
+    const keyLower = String(moduleKey || '').toLowerCase();
+    if (keyLower.includes('subscri') || keyLower.includes('subcri')) {
+      return (
+        allocated.includes('subscription') ||
+        allocated.includes('subcribtion') ||
+        allocated.includes('subscriptions') ||
+        allocated.some((a: string) => {
+          const low = String(a).toLowerCase();
+          return low.includes('subcri') || low.includes('subscri');
+        })
+      );
+    }
     return allocated.includes(moduleKey);
   }, [business]);
 
-  const API_BASE_RAW = (import.meta.env.VITE_API_BASE || 'http://localhost:5002').trim()
-  const API_BASE = API_BASE_RAW.replace(/\/$/, '')
-  const API_ROOT = API_BASE.endsWith('/api') ? API_BASE : `${API_BASE}/api`
-  const ASSET_ROOT = API_BASE.endsWith('/api') ? API_BASE.slice(0, -4) : API_BASE
+  const API_BASE = React.useMemo(() => {
+    const envBase = (import.meta.env.VITE_API_BASE || '').trim();
+    if (envBase) return envBase.replace(/\/$/, '');
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname;
+      if (host === 'localhost' || host === '127.0.0.1') {
+        return 'http://localhost:5002';
+      }
+      return '';
+    }
+    return '';
+  }, []);
+  const API_ROOT = React.useMemo(() => (API_BASE.endsWith('/api') ? API_BASE : `${API_BASE}/api`), [API_BASE]);
+  const ASSET_ROOT = React.useMemo(() => (API_BASE.endsWith('/api') ? API_BASE.slice(0, -4) : API_BASE), [API_BASE]);
   const currentBusinessId = pathname.match(/^\/dashboard\/([^/]+)/)?.[1] || ''
 
   const getCookie = React.useCallback((name: string) => {
@@ -172,7 +194,13 @@ export function AppSidebar() {
     const match = document.cookie.match(
       new RegExp('(?:^|; )' + name.replace(/([$?*|{}\\]\\^])/g, '\\$1') + '=([^;]*)'),
     )
-    return match ? decodeURIComponent(match[1]) : ''
+    if (match) return decodeURIComponent(match[1])
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage.getItem(name) || ''
+      }
+    } catch { }
+    return ''
   }, [])
 
   const decodeJwtPayload = React.useCallback((token: string) => {
@@ -188,6 +216,37 @@ export function AppSidebar() {
       return null
     }
   }, [])
+
+  const currentUserId = React.useMemo(() => {
+    try {
+      const token = getCookie('token') || getCookie('accessToken')
+      if (!token) return ''
+      const decoded = decodeJwtPayload(token)
+      return decoded?.userId || decoded?.id || ''
+    } catch {
+      return ''
+    }
+  }, [decodeJwtPayload, getCookie])
+
+  const hasSubscriptionModule = React.useMemo(() => {
+    return modules.some((m) => {
+      const key = String(m?.name || '').toLowerCase()
+      return key.includes('subscri') || key.includes('subcri')
+    })
+  }, [modules])
+
+  const isOwnerOrAdmin = React.useMemo(() => {
+    const roleName = String((role as any)?.name || role || '').trim().toLowerCase()
+    const isOwner = Boolean(business?.ownerId && currentUserId && business.ownerId === currentUserId)
+    const isAdminRole = roleName === 'admin' || roleName === 'owner' || roleName === 'super_admin'
+    const hasSubPerm = Boolean(permissions?.some((p) => {
+      const pLow = String(p).toLowerCase()
+      return pLow.includes('subscription') || pLow.includes('subcribtion')
+    }))
+    const isSubAdmin = getCookie('isSubscriptionAdmin') === 'true'
+
+    return isOwner || isAdminRole || hasSubPerm || isSubAdmin
+  }, [business, currentUserId, permissions, role, getCookie])
 
   const sanitizeLogoUrl = React.useCallback((value: unknown) => {
     const raw = String(value ?? '').trim()
@@ -240,8 +299,9 @@ export function AppSidebar() {
 
     const payload = decodeJwtPayload(token)
     const normalizedRole = String(payload?.role || '').trim().toUpperCase()
+    const isExplicitAdminOrOwner = normalizedRole === 'ADMIN' || normalizedRole === 'OWNER' || normalizedRole === 'SUPER_ADMIN'
     const hasEmployeeId = Boolean(payload?.employeeId)
-    setIsEmployeeSession(normalizedRole === 'EMPLOYEE' || hasEmployeeId)
+    setIsEmployeeSession(!isExplicitAdminOrOwner && (normalizedRole === 'EMPLOYEE' || hasEmployeeId))
   }, [decodeJwtPayload, getCookie])
 
   React.useEffect(() => {
@@ -442,8 +502,29 @@ export function AppSidebar() {
   }, [API_ROOT, currentBusinessId, getBusinessLogo, getCookie])
 
   React.useEffect(() => {
-    // Modules are predefined. We don't fetch them.
-  }, [])
+    let mounted = true
+    async function fetchSystemModules() {
+      const token = getCookie('token') || getCookie('accessToken') || (typeof window !== 'undefined' ? localStorage.getItem('token') : null)
+      if (!token) return
+      try {
+        const res = await fetch(`${API_ROOT}/modules`, {
+          headers: { Authorization: `Bearer ${token}` }
+        })
+        if (res.ok) {
+          const d = await res.json()
+          if (mounted && Array.isArray(d?.data)) {
+            setModules(d.data)
+          }
+        }
+      } catch (err) {
+        // silent fallback
+      }
+    }
+    fetchSystemModules()
+    return () => {
+      mounted = false
+    }
+  }, [API_ROOT, getCookie])
 
   React.useEffect(() => {
     let mounted = true
@@ -541,6 +622,9 @@ export function AppSidebar() {
       warehouses: '/warehouses',
       expenses: '/expenses',
       settings: '/settings',
+      subscription: '/subscription',
+      subcribtion: '/subscription',
+      subscriptions: '/subscription',
     }),
     [],
   )
@@ -602,6 +686,9 @@ export function AppSidebar() {
       grn: PackageCheck,
       purchase_returns: Undo2,
       sales_returns: Undo2,
+      subscription: CreditCardIcon,
+      subcribtion: CreditCardIcon,
+      subscriptions: CreditCardIcon,
     }),
     [],
   )
@@ -632,6 +719,7 @@ export function AppSidebar() {
         if (key === 'leave' || key === 'leaves') label = 'Leave Management'
         if (key === 'loans' || key === 'loan') label = 'Loans & Advances'
         if (key === 'bankchange') label = 'Bank Requests'
+        if (key.includes('subscri') || key.includes('subcri')) label = 'Subscription'
 
         return {
           key,
@@ -1011,6 +1099,29 @@ export function AppSidebar() {
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               )}
+
+              {/* 2b. SUBSCRIPTION */}
+              {(!isEmployeeSession || isOwnerOrAdmin) && (
+                hasSubscriptionModule ||
+                isOwnerOrAdmin ||
+                isModuleAllocated('subscription') ||
+                isModuleAllocated('subcribtion') ||
+                isModuleAllocated('subscriptions')
+              ) && (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      className='rounded-xl my-0.5'
+                      asChild
+                      tooltip="Subscription"
+                      isActive={pathname.includes('/subscription')}
+                    >
+                      <Link to={`${baseDashboardPath}/subscription`} className="flex items-center gap-2">
+                        <CreditCardIcon className="size-4" />
+                        <span>Subscription</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                )}
 
               {/* 3. Reorganized Sales Module */}
               {(() => {
@@ -1928,27 +2039,6 @@ export function AppSidebar() {
                 )
               })()}
 
-              {/* 8. Contract */}
-              {(() => {
-                if (!isModuleAllocated('contracts')) return null;
-                const item = sidebarModules.find((m) => m.key === 'contract' || m.key === 'contracts')
-                if (!item?.href) return null
-                return (
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      className='rounded-xl my-0.5'
-                      asChild
-                      tooltip={item.label}
-                      isActive={pathname.includes('/contracts')}
-                    >
-                      <Link to={item.href} className="flex items-center gap-2">
-                        <item.icon className="size-4" />
-                        <span>{item.label}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                )
-              })()}
 
               {/* 9. Statutory Reports */}
               {(() => {
@@ -2064,46 +2154,6 @@ export function AppSidebar() {
                 );
               })()}
 
-              {/* Dynamically Filtered Modules (Remaining) */}
-              {sidebarModules
-                .filter((m) => !['payroll', 'bankchange', 'approvals', 'overtime', 'loans', 'vendors', 'expenses', 'loan', 'vendor', 'expense', 'settings', 'leads', 'deal', 'deals', 'invoice', 'quotation', 'sales_order', 'salesorder', 'sales order', 'payment', 'payments', 'purchase_order', 'purchaseorder', 'purchase order', 'bill', 'bills', 'product', 'products', 'stock', 'stocks', 'warehouse', 'warehouses', 'activity', 'activities', 'account', 'accounts', 'journal', 'journal_entries', 'journal entries', 'report', 'reports', 'project', 'projects', 'task', 'tasks', 'campaign', 'campaigns', 'crm_task', 'crm_note', 'crmtask', 'crmnote', 'email_log', 'emaillog', 'customer', 'customers', 'employee', 'employees', 'leave', 'leaves', 'journal_entry', 'journalentry', 'credit_note', 'creditnotes', 'creditnote', 'contact', 'contacts', 'meeting', 'meetings', 'call', 'calls', 'note', 'notes', 'recurring_invoice', 'recurring_invoices', 'grn', 'purchase_returns', 'sales_returns', 'vendor_bills', 'purchase_request', 'purchase_requests', 'email_logs', 'email_tracking', 'user', 'users', 'contract', 'contracts'].includes(m.key))
-                .filter((m) => {
-                  const allocated = (business as any)?.allocatedModules;
-                  if (!allocated || !Array.isArray(allocated) || allocated.length === 0) return true;
-                  return allocated.includes(m.key) || allocated.includes(m.label?.toLowerCase());
-                })
-                .map((moduleItem) => (
-                  <SidebarMenuItem key={moduleItem.key}>
-                    {moduleItem.href ? (
-                      <SidebarMenuButton
-                        className='rounded-xl my-0.5'
-                        asChild
-                        tooltip={moduleItem.label}
-                        isActive={pathname.includes(moduleItem.href.replace(baseDashboardPath, ''))}
-                      >
-                        <Link to={moduleItem.href} className="flex items-center gap-2">
-                          <moduleItem.icon className="size-4" />
-                          <span>{moduleItem.label}</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    ) : (
-                      <SidebarMenuButton
-                        className='rounded-xl my-0.5'
-                        tooltip={moduleItem.label}
-                        onClick={() => {
-                          toast({
-                            title: 'Module page not available',
-                            description: `${moduleItem.label} is configured but no page is mapped yet.`,
-                            variant: 'default',
-                          })
-                        }}
-                      >
-                        <moduleItem.icon className="size-4" />
-                        <span>{moduleItem.label}</span>
-                      </SidebarMenuButton>
-                    )}
-                  </SidebarMenuItem>
-                ))}
 
               {/* 9. Administration (standalone - at bottom) */}
               {!isEmployeeSession && (

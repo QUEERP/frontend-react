@@ -73,6 +73,7 @@ export default function Register() {
           password: formData.password,
           isTrial,
           trialDays: isTrial ? trialDays : 0,
+          plan: planParam || (trialDays === 7 ? 'growth' : 'standard'),
         }),
       });
 
@@ -139,6 +140,7 @@ export default function Register() {
             {(isTrial
               ? [
                 `⭐ ${trialDays}-Day Free Trial with full module access`,
+                (planParam === 'growth' || trialDays === 7) ? '1 - 5 Users included (1 Admin + 4 team members)' : 'Up to 3 Users included',
                 `After ${trialDays} days, subscription deactivates automatically unless renewed`,
                 'Fast, 2-minute onboarding with no setup fees',
                 'Enterprise-grade security and automated backups',
@@ -195,10 +197,12 @@ export default function Register() {
                 </span>
               </div>
               <h3 className="text-base font-bold text-white mb-0.5">
-                {trialDays}-Day Free Trial Activated
+                {(planParam === 'growth' || trialDays === 7) ? 'Growth Plan ($7/mo) — 7-Day Free Trial Activated' : `${trialDays}-Day Free Trial Activated`}
               </h3>
               <p className="text-xs text-blue-100/90 leading-relaxed">
-                Enjoy complete access to all modules and features for {trialDays} days. After {trialDays} days, your subscription will deactivate unless renewed. No credit card required.
+                {(planParam === 'growth' || trialDays === 7)
+                  ? `Enjoy complete ERP power with 1 to 5 users included (1 Admin + 4 team members) for ${trialDays} days. After ${trialDays} days, renew for just $7/month per business.`
+                  : `Enjoy complete access to all modules and features for ${trialDays} days. After ${trialDays} days, your subscription will deactivate unless renewed. No credit card required.`}
               </p>
             </div>
           )}
