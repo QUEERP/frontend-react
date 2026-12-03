@@ -1,5 +1,5 @@
 import { toast as sonnerToast } from 'sonner';
-import React, { useState } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {  useNavigate  } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
   EyeOff
 } from 'lucide-react'
 import { useToast } from '@/components/ui/use-toast'
+import { useBusinessData } from '@/components/dashboard/business-data-provider'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,6 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 export function AddUserPageClient({ businessId }: { businessId: string }) {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { business, role, permissions } = useBusinessData()
   
   const [formData, setFormData] = useState({
     name: '',
@@ -34,6 +36,10 @@ export function AddUserPageClient({ businessId }: { businessId: string }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [userCount, setUserCount] = useState<number | null>(null)
+  const [maxUsers, setMaxUsers] = useState<number>(5)
+  const [planName, setPlanName] = useState<string>('Growth ($7)')
+
   const API_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:5002').replace(/\/$/, '')
 
   const getCookie = (name: string) => {
@@ -42,6 +48,73 @@ export function AddUserPageClient({ businessId }: { businessId: string }) {
     return match ? decodeURIComponent(match[1]) : ''
   }
 
+  const currentUserId = useMemo(() => {
+    try {
+      const token = getCookie('token') || getCookie('accessToken')
+      if (!token) return ''
+      const payloadBase64 = token.split('.')[1]
+      if (!payloadBase64) return ''
+      const decoded = JSON.parse(atob(payloadBase64))
+      return decoded?.userId || decoded?.id || ''
+    } catch {
+      return ''
+    }
+  }, [])
+
+  const isAdmin = useMemo(() => {
+    const roleName = (role?.name || '').toLowerCase()
+    if (roleName === 'admin' || roleName === 'super_admin' || roleName === 'owner') return true
+    if (business?.ownerId && currentUserId && business.ownerId === currentUserId) return true
+    return false
+  }, [role, business, currentUserId])
+
+  const canCreateUser = useMemo(() => {
+    if (isAdmin) return true
+    if (!permissions || !Array.isArray(permissions)) return false
+    return permissions.some((p: string) => {
+      const lower = String(p || '').toLowerCase()
+      return (
+        lower === 'user:create' ||
+        lower === 'users:create' ||
+        lower === 'user:add' ||
+        lower === 'users:add' ||
+        lower === 'user_management:create' ||
+        lower === 'usermanagement:create'
+      )
+    })
+  }, [isAdmin, permissions])
+
+  useEffect(() => {
+    const checkLimits = async () => {
+      try {
+        const token = getCookie('token') || getCookie('accessToken')
+        if (!token) return
+        const res = await fetch(`${API_BASE}/api/user-management`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'x-business-id': businessId,
+          },
+        })
+        const data = await res.json()
+        if (data?.success) {
+          const count = Array.isArray(data.data) ? data.data.length : (data.meta?.currentUsersCount || 0)
+          setUserCount(count)
+          if (data.meta?.maxUsers !== undefined) {
+            setMaxUsers(data.meta.maxUsers)
+          }
+          if (data.meta?.planName) {
+            setPlanName(data.meta.planName)
+          }
+        }
+      } catch (err) {
+        // ignore
+      }
+    }
+    checkLimits()
+  }, [API_BASE, businessId])
+
+  const isLimitReached = userCount !== null && maxUsers !== Infinity && userCount >= maxUsers
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target
     setFormData(prev => ({ ...prev, [name]: value }))
@@ -49,6 +122,24 @@ export function AddUserPageClient({ businessId }: { businessId: string }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    if (!canCreateUser) {
+      toast({
+        title: 'Access Denied',
+        description: "Only Admins or users with 'user:create' permission can create users.",
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (isLimitReached) {
+      toast({
+        title: 'User Limit Reached',
+        description: `Your subscription (${planName}) allows up to ${maxUsers} users (1 Admin + ${maxUsers - 1} team members). Please upgrade your subscription to add more users.`,
+        variant: 'destructive',
+      })
+      return
+    }
 
     if (formData.password !== formData.confirmPassword) {
       toast({
@@ -124,6 +215,32 @@ export function AddUserPageClient({ businessId }: { businessId: string }) {
           <p className="text-sm text-muted-foreground">Create a new user account and assign them to your business.</p>
         </div>
       </div>
+
+      {!canCreateUser && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 flex items-center gap-3">
+          <Shield className="h-5 w-5 text-rose-600 shrink-0" />
+          <div className="text-sm">
+            <span className="font-bold">Access Denied:</span> You do not have permission to add or create users. Only Admins or users with <strong>user:create</strong> permission can add users.
+          </div>
+        </div>
+      )}
+
+      {isLimitReached && (
+        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-sm">
+            <UserPlus className="h-5 w-5 text-amber-600 shrink-0" />
+            <div>
+              <span className="font-bold">User Limit Reached:</span> Your subscription ({planName}) allows up to {maxUsers} users (1 Admin + {maxUsers - 1} team members). You currently have {userCount} users.
+            </div>
+          </div>
+          <a
+            href="/#pricing"
+            className="text-xs font-bold underline text-amber-900 dark:text-amber-100 hover:opacity-80 shrink-0"
+          >
+            Upgrade Plan
+          </a>
+        </div>
+      )}
 
       <Card className="border-border dark:border-slate-800 shadow-sm rounded-2xl overflow-hidden">
         <div className="bg-blue-50/50 dark:bg-blue-900/10 px-6 py-4 border-b border-border dark:border-slate-800 flex items-center gap-3">
@@ -260,14 +377,22 @@ export function AddUserPageClient({ businessId }: { businessId: string }) {
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting}
-                className="bg-blue-600 hover:bg-blue-700 text-white min-w-[140px]"
+                disabled={isSubmitting || !canCreateUser || isLimitReached}
+                className={
+                  !canCreateUser || isLimitReached
+                    ? "bg-slate-300 text-slate-500 cursor-not-allowed dark:bg-slate-800 dark:text-slate-500 min-w-[140px]"
+                    : "bg-blue-600 hover:bg-blue-700 text-white min-w-[140px]"
+                }
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     Creating...
                   </>
+                ) : !canCreateUser ? (
+                  'Access Denied'
+                ) : isLimitReached ? (
+                  'Seat Limit Reached'
                 ) : (
                   'Create User'
                 )}

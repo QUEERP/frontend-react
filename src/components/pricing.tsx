@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
@@ -20,6 +20,11 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { COUNTRIES } from "@/lib/countries";
+import {
+  getCountryPhoneRule,
+  cleanNationalDigits,
+  CountryPhoneRule,
+} from "@/lib/country-codes";
 import { cn } from "@/lib/utils";
 import { Link } from "react-router-dom";
 import {
@@ -46,11 +51,27 @@ export default function Pricing() {
     name: "",
     companyName: "",
     email: "",
-    country: "",
-    phone: "",
+    country: "Saudi Arabia",
   });
+  const [salesPhone, setSalesPhone] = useState("");
   const [salesSubmitting, setSalesSubmitting] = useState(false);
   const [salesSuccess, setSalesSuccess] = useState(false);
+
+  // Dynamic phone rule for Contact Sales form
+  const salesPhoneRule: CountryPhoneRule = useMemo(() => {
+    return getCountryPhoneRule(salesForm.country || "Saudi Arabia");
+  }, [salesForm.country]);
+
+  const handleSalesCountryChange = (newCountry: string) => {
+    const newRule = getCountryPhoneRule(newCountry);
+    setSalesForm((prev) => ({ ...prev, country: newCountry }));
+    setSalesPhone((prev) => cleanNationalDigits(prev, newRule.dialCode, newRule.maxLength));
+  };
+
+  const handleSalesPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const sanitized = cleanNationalDigits(e.target.value, salesPhoneRule.dialCode, salesPhoneRule.maxLength);
+    setSalesPhone(sanitized);
+  };
 
   // Price Inquiry form state
   const [priceForm, setPriceForm] = useState({
@@ -58,11 +79,27 @@ export default function Pricing() {
     email: "",
     companyName: "",
     companyEmail: "",
-    phone: "",
-    country: "",
+    country: "Saudi Arabia",
   });
+  const [pricePhone, setPricePhone] = useState("");
   const [priceSubmitting, setPriceSubmitting] = useState(false);
   const [priceSuccess, setPriceSuccess] = useState(false);
+
+  // Dynamic phone rule for Price Inquiry form
+  const pricePhoneRule: CountryPhoneRule = useMemo(() => {
+    return getCountryPhoneRule(priceForm.country || "Saudi Arabia");
+  }, [priceForm.country]);
+
+  const handlePriceCountryChange = (newCountry: string) => {
+    const newRule = getCountryPhoneRule(newCountry);
+    setPriceForm((prev) => ({ ...prev, country: newCountry }));
+    setPricePhone((prev) => cleanNationalDigits(prev, newRule.dialCode, newRule.maxLength));
+  };
+
+  const handlePricePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const sanitized = cleanNationalDigits(e.target.value, pricePhoneRule.dialCode, pricePhoneRule.maxLength);
+    setPricePhone(sanitized);
+  };
 
   // Plans data
   const plans = [
@@ -138,10 +175,17 @@ export default function Pricing() {
   const handleContactSalesSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!salesForm.name.trim() || !salesForm.companyName.trim() || !salesForm.email.trim() || !salesForm.phone.trim() || !salesForm.country.trim()) {
+    if (!salesForm.name.trim() || !salesForm.companyName.trim() || !salesForm.email.trim() || !salesPhone.trim() || !salesForm.country.trim()) {
       toast.error("Please fill in all required fields.");
       return;
     }
+
+    if (salesPhone.length < salesPhoneRule.minLength) {
+      toast.error(`Please enter a valid ${salesPhoneRule.maxLength}-digit phone number for ${salesPhoneRule.country}.`);
+      return;
+    }
+
+    const fullPhoneNumber = `${salesPhoneRule.dialCode} ${salesPhone.trim()}`;
 
     setSalesSubmitting(true);
     try {
@@ -151,6 +195,7 @@ export default function Pricing() {
         body: JSON.stringify({
           type: "contact_sales",
           ...salesForm,
+          phone: fullPhoneNumber,
         }),
       });
 
@@ -172,10 +217,17 @@ export default function Pricing() {
   const handlePriceInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!priceForm.name.trim() || !priceForm.email.trim() || !priceForm.companyName.trim() || !priceForm.companyEmail.trim() || !priceForm.phone.trim() || !priceForm.country.trim()) {
+    if (!priceForm.name.trim() || !priceForm.email.trim() || !priceForm.companyName.trim() || !priceForm.companyEmail.trim() || !pricePhone.trim() || !priceForm.country.trim()) {
       toast.error("Please fill in all required fields.");
       return;
     }
+
+    if (pricePhone.length < pricePhoneRule.minLength) {
+      toast.error(`Please enter a valid ${pricePhoneRule.maxLength}-digit phone number for ${pricePhoneRule.country}.`);
+      return;
+    }
+
+    const fullPhoneNumber = `${pricePhoneRule.dialCode} ${pricePhone.trim()}`;
 
     setPriceSubmitting(true);
     try {
@@ -185,6 +237,7 @@ export default function Pricing() {
         body: JSON.stringify({
           type: "price_inquiry",
           ...priceForm,
+          phone: fullPhoneNumber,
         }),
       });
 
@@ -206,7 +259,8 @@ export default function Pricing() {
     setIsContactSalesOpen(false);
     setTimeout(() => {
       setSalesSuccess(false);
-      setSalesForm({ name: "", companyName: "", email: "", country: "", phone: "" });
+      setSalesForm({ name: "", companyName: "", email: "", country: "Saudi Arabia" });
+      setSalesPhone("");
     }, 200);
   };
 
@@ -214,7 +268,8 @@ export default function Pricing() {
     setIsPriceInquiryOpen(false);
     setTimeout(() => {
       setPriceSuccess(false);
-      setPriceForm({ name: "", email: "", companyName: "", companyEmail: "", phone: "", country: "" });
+      setPriceForm({ name: "", email: "", companyName: "", companyEmail: "", country: "Saudi Arabia" });
+      setPricePhone("");
     }, 200);
   };
 
@@ -545,23 +600,23 @@ export default function Pricing() {
                       id="sales-country"
                       required
                       value={salesForm.country}
-                      onChange={(e) => setSalesForm({ ...salesForm, country: e.target.value })}
+                      onChange={(e) => handleSalesCountryChange(e.target.value)}
                       className="w-full pl-9 pr-8 h-10 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer appearance-none transition-all hover:border-slate-300"
                     >
                       <option value="" disabled>Select Country</option>
                       <optgroup label="Popular Countries">
-                        <option value="India">India</option>
-                        <option value="United Arab Emirates">United Arab Emirates</option>
-                        <option value="Saudi Arabia">Saudi Arabia</option>
-                        <option value="Qatar">Qatar</option>
-                        <option value="Kuwait">Kuwait</option>
-                        <option value="Bahrain">Bahrain</option>
-                        <option value="Oman">Oman</option>
-                        <option value="United States">United States</option>
-                        <option value="United Kingdom">United Kingdom</option>
-                        <option value="Canada">Canada</option>
-                        <option value="Australia">Australia</option>
-                        <option value="Singapore">Singapore</option>
+                        <option value="Saudi Arabia">Saudi Arabia (+966)</option>
+                        <option value="United Arab Emirates">United Arab Emirates (+971)</option>
+                        <option value="India">India (+91)</option>
+                        <option value="Qatar">Qatar (+974)</option>
+                        <option value="Kuwait">Kuwait (+965)</option>
+                        <option value="Bahrain">Bahrain (+973)</option>
+                        <option value="Oman">Oman (+968)</option>
+                        <option value="United States">United States (+1)</option>
+                        <option value="United Kingdom">United Kingdom (+44)</option>
+                        <option value="Canada">Canada (+1)</option>
+                        <option value="Australia">Australia (+61)</option>
+                        <option value="Singapore">Singapore (+65)</option>
                       </optgroup>
                       <optgroup label="All Countries (A-Z)">
                         {COUNTRIES.map((c) => (
@@ -574,21 +629,50 @@ export default function Pricing() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="sales-phone" className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Phone Number <span className="text-rose-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <Input
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="sales-phone" className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Phone Number <span className="text-rose-500">*</span>
+                    </Label>
+                    <span className="text-[11px] font-mono font-medium">
+                      {salesPhone.length === salesPhoneRule.maxLength ? (
+                        <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                          <Check className="w-3 h-3" /> {salesPhone.length}/{salesPhoneRule.maxLength}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">
+                          {salesPhone.length}/{salesPhoneRule.maxLength} digits
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex rounded-xl border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 bg-white transition-all">
+                    {/* Country Code Prefix Badge */}
+                    <div className="flex items-center gap-1.5 px-3 bg-slate-100 border-r border-slate-200 text-slate-700 font-semibold text-xs select-none shrink-0">
+                      <span className="text-base leading-none" role="img" aria-label={salesPhoneRule.country}>
+                        {salesPhoneRule.flag}
+                      </span>
+                      <span className="font-mono text-sm tracking-tight text-slate-800">
+                        {salesPhoneRule.dialCode}
+                      </span>
+                    </div>
+
+                    {/* Numeric Input */}
+                    <input
                       id="sales-phone"
                       type="tel"
+                      inputMode="numeric"
                       required
-                      placeholder="+971 50 123 4567"
-                      value={salesForm.phone}
-                      onChange={(e) => setSalesForm({ ...salesForm, phone: e.target.value })}
-                      className="pl-9 h-10 rounded-xl border-slate-200 focus-visible:ring-blue-500 text-sm"
+                      placeholder={`e.g. ${salesPhoneRule.placeholder}`}
+                      value={salesPhone}
+                      maxLength={salesPhoneRule.maxLength}
+                      onChange={handleSalesPhoneChange}
+                      className="w-full h-10 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 text-sm font-mono tracking-wider focus:outline-none"
                     />
                   </div>
+                  <p className="text-[11px] text-slate-400">
+                    Limit: {salesPhoneRule.maxLength} digits for {salesPhoneRule.country} ({salesPhoneRule.dialCode})
+                  </p>
                 </div>
               </div>
 
@@ -733,24 +817,6 @@ export default function Pricing() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="price-phone" className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Phone Number <span className="text-rose-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <Input
-                      id="price-phone"
-                      type="tel"
-                      required
-                      placeholder="+1 (555) 000-0000"
-                      value={priceForm.phone}
-                      onChange={(e) => setPriceForm({ ...priceForm, phone: e.target.value })}
-                      className="pl-9 h-10 rounded-xl border-slate-200 focus-visible:ring-blue-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
                   <Label htmlFor="price-country" className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Country <span className="text-rose-500">*</span>
                   </Label>
@@ -760,23 +826,23 @@ export default function Pricing() {
                       id="price-country"
                       required
                       value={priceForm.country}
-                      onChange={(e) => setPriceForm({ ...priceForm, country: e.target.value })}
+                      onChange={(e) => handlePriceCountryChange(e.target.value)}
                       className="w-full pl-9 pr-8 h-10 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer appearance-none transition-all hover:border-slate-300"
                     >
                       <option value="" disabled>Select Country</option>
                       <optgroup label="Popular Countries">
-                        <option value="India">India</option>
-                        <option value="United Arab Emirates">United Arab Emirates</option>
-                        <option value="Saudi Arabia">Saudi Arabia</option>
-                        <option value="Qatar">Qatar</option>
-                        <option value="Kuwait">Kuwait</option>
-                        <option value="Bahrain">Bahrain</option>
-                        <option value="Oman">Oman</option>
-                        <option value="United States">United States</option>
-                        <option value="United Kingdom">United Kingdom</option>
-                        <option value="Canada">Canada</option>
-                        <option value="Australia">Australia</option>
-                        <option value="Singapore">Singapore</option>
+                        <option value="Saudi Arabia">Saudi Arabia (+966)</option>
+                        <option value="United Arab Emirates">United Arab Emirates (+971)</option>
+                        <option value="India">India (+91)</option>
+                        <option value="Qatar">Qatar (+974)</option>
+                        <option value="Kuwait">Kuwait (+965)</option>
+                        <option value="Bahrain">Bahrain (+973)</option>
+                        <option value="Oman">Oman (+968)</option>
+                        <option value="United States">United States (+1)</option>
+                        <option value="United Kingdom">United Kingdom (+44)</option>
+                        <option value="Canada">Canada (+1)</option>
+                        <option value="Australia">Australia (+61)</option>
+                        <option value="Singapore">Singapore (+65)</option>
                       </optgroup>
                       <optgroup label="All Countries (A-Z)">
                         {COUNTRIES.map((c) => (
@@ -786,6 +852,53 @@ export default function Pricing() {
                     </select>
                     <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                   </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="price-phone" className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Phone Number <span className="text-rose-500">*</span>
+                    </Label>
+                    <span className="text-[11px] font-mono font-medium">
+                      {pricePhone.length === pricePhoneRule.maxLength ? (
+                        <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                          <Check className="w-3 h-3" /> {pricePhone.length}/{pricePhoneRule.maxLength}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">
+                          {pricePhone.length}/{pricePhoneRule.maxLength} digits
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex rounded-xl border border-slate-200 overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 bg-white transition-all">
+                    {/* Country Code Prefix Badge */}
+                    <div className="flex items-center gap-1.5 px-3 bg-slate-100 border-r border-slate-200 text-slate-700 font-semibold text-xs select-none shrink-0">
+                      <span className="text-base leading-none" role="img" aria-label={pricePhoneRule.country}>
+                        {pricePhoneRule.flag}
+                      </span>
+                      <span className="font-mono text-sm tracking-tight text-slate-800">
+                        {pricePhoneRule.dialCode}
+                      </span>
+                    </div>
+
+                    {/* Numeric Input */}
+                    <input
+                      id="price-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      required
+                      placeholder={`e.g. ${pricePhoneRule.placeholder}`}
+                      value={pricePhone}
+                      maxLength={pricePhoneRule.maxLength}
+                      onChange={handlePricePhoneChange}
+                      className="w-full h-10 px-3 bg-transparent text-slate-900 placeholder:text-slate-400 text-sm font-mono tracking-wider focus:outline-none"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Limit: {pricePhoneRule.maxLength} digits for {pricePhoneRule.country} ({pricePhoneRule.dialCode})
+                  </p>
                 </div>
               </div>
 

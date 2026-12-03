@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import type { RouteObject } from 'react-router-dom';
 import { createBrowserRouter, Outlet } from 'react-router-dom';
 
-const pageModules = import.meta.glob('./pages/**/page.tsx', { eager: true });
-const layoutModules = import.meta.glob('./pages/**/layout.tsx', { eager: true });
+const pageModules = import.meta.glob('./pages/**/page.tsx');
+const layoutModules = import.meta.glob('./pages/**/layout.tsx');
 
 function parsePath(path: string) {
   // Removes './pages' and '/page.tsx' or '/layout.tsx'
@@ -17,8 +17,8 @@ function parsePath(path: string) {
 type RouteNode = {
   path: string; 
   fullPath: string;
-  page?: React.ComponentType<any>;
-  layout?: React.ComponentType<any>;
+  page?: React.LazyExoticComponent<React.ComponentType<any>>;
+  layout?: React.LazyExoticComponent<React.ComponentType<any>>;
   children: Map<string, RouteNode>;
 };
 
@@ -39,25 +39,37 @@ function getNode(pathStr: string): RouteNode {
   return current;
 }
 
-for (const [path, module] of Object.entries(layoutModules)) {
+for (const [path, importFn] of Object.entries(layoutModules)) {
   const parsed = parsePath(path);
   const node = getNode(parsed);
-  node.layout = (module as any).default;
+  node.layout = React.lazy(importFn as () => Promise<{ default: React.ComponentType<any> }>);
 }
 
-for (const [path, module] of Object.entries(pageModules)) {
+for (const [path, importFn] of Object.entries(pageModules)) {
   const parsed = parsePath(path);
   const node = getNode(parsed);
-  node.page = (module as any).default;
+  node.page = React.lazy(importFn as () => Promise<{ default: React.ComponentType<any> }>);
 }
+
+const LoadingFallback = (
+  <div className="min-h-[40vh] flex items-center justify-center">
+    <div className="size-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
 
 function buildReactRoutes(node: RouteNode): RouteObject {
   const children = Array.from(node.children.values()).map(buildReactRoutes);
   
-  const element = node.page ? React.createElement(node.page) : undefined;
+  const element = node.page
+    ? React.createElement(Suspense, { fallback: LoadingFallback }, React.createElement(node.page))
+    : undefined;
   
   if (node.layout) {
-    const layoutElement = React.createElement(node.layout, null, React.createElement(Outlet));
+    const layoutElement = React.createElement(
+      Suspense,
+      { fallback: LoadingFallback },
+      React.createElement(node.layout, null, React.createElement(Outlet))
+    );
     
     const layoutChildren: RouteObject[] = [...children];
     if (element) {
