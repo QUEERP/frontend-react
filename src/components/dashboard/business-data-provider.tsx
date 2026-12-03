@@ -92,7 +92,7 @@ export function BusinessDataProvider({
             ''
           ).trim()
           if (fallbackBizId && fallbackBizId !== id) {
-            window.location.replace(/dashboard/)
+            window.location.replace(`/dashboard/${encodeURIComponent(fallbackBizId)}`)
             return
           }
         }
