@@ -85,6 +85,17 @@ export function BusinessDataProvider({
         return
       }
       if (!res.ok || !data?.success) {
+        if ((res.status === 403 || res.status === 404) && typeof window !== 'undefined') {
+          const fallbackBizId = (
+            idFromCookie ||
+            window.localStorage.getItem('activeBusinessId') ||
+            ''
+          ).trim()
+          if (fallbackBizId && fallbackBizId !== id) {
+            window.location.replace(/dashboard/)
+            return
+          }
+        }
         throw new Error(data?.message || 'Failed to load business data')
       }
       setBusiness(data.business || null)

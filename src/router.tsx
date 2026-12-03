@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import type { RouteObject } from 'react-router-dom';
 import { createBrowserRouter, Outlet } from 'react-router-dom';
+import { AuthRedirect } from '@/components/auth-redirect';
 
 const pageModules = import.meta.glob('./pages/**/page.tsx');
 const layoutModules = import.meta.glob('./pages/**/layout.tsx');
@@ -103,5 +104,9 @@ function buildReactRoutes(node: RouteNode): RouteObject {
 
 const routerTree = buildReactRoutes(root);
 routerTree.path = '/'; // Ensure root path matches '/'
+routerTree.children = [
+  ...(routerTree.children ?? []),
+  { path: '*', element: React.createElement(AuthRedirect) },
+];
 
 export const router = createBrowserRouter([routerTree]);
